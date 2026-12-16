@@ -1,7 +1,7 @@
 import {gitFixtureRunner} from './git-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,readFile,stat,rm,mkdir,readdir} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,stat,rm,mkdir,readdir,symlink} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import * as k from '../packages/core/dist/index.js';
@@ -61,4 +61,29 @@ exit 1
   await assert.rejects(k.runUtilityWithFiles(limited,{image,files:[{source:join(dir,'a'),destination:'a'},{source:join(dir,'b'),destination:'b'}],argv:['true'],owners:[...new Set([0,process.getuid(),(await stat(homedir())).uid])],trustedAcl:true,maxBytes:100000,timeoutMs:5000}),/inherited runner file-size limit/);
   assert.deepEqual(await readdir(scratch),[]);assert.ok(!(await readdir(dir)).includes('ran'));
  }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('Git metadata accepts ordinary headers and rejects includes across installed awk implementations', async t => {
+  const dir = await mkdtemp(join(homedir(), 'toolkit-awk-'));
+  const opts = {checkout:dir, owners:[0,process.getuid(),(await stat(homedir())).uid],
+    trustedAcl:true, maxEntries:1000, timeoutMs:5000};
+  try {
+    await k.command(gitFixtureRunner, 'git', ['init','--quiet',dir], 5000);
+    const config = join(dir,'.git/config');
+    const original = await readFile(config,'utf8');
+    for (const awk of ['mawk','gawk']) {
+      const found = await gitFixtureRunner('sh',['-c','command -v "$1"','sh',awk],{timeoutMs:5000});
+      if (found.code !== 0) continue;
+      await t.test(awk, async () => {
+        const bin = join(dir,awk);
+        await mkdir(bin);
+        await symlink(found.stdout.trim(),join(bin,'awk'));
+        const runner = (exe,args,options) => gitFixtureRunner('env',['PATH='+bin+':'+process.env.PATH,exe,...args],options);
+        await writeFile(config,original+'\n[remote "origin"] # comment\n url = example\n');
+        await k.validateGitMetadata(runner,opts);
+        await writeFile(config,original+'\n[includeIf "gitdir:foo"]\n path = /outside\n');
+        await assert.rejects(k.validateGitMetadata(runner,opts));
+      });
+    }
+  } finally { await rm(dir,{recursive:true,force:true}); }
 });

@@ -10,31 +10,43 @@ jobs:
   packages:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      report: ${{ steps.results.outputs.report }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+      - id: node
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
         with:
           node-version: '22.16.0'
           package-manager-cache: false
-      - name: Install locked build and test dependencies
+      - id: dependencies
+        name: Install locked build and test dependencies
         run: |
           python3 -m venv "$RUNNER_TEMP/toolkit-python"
           "$RUNNER_TEMP/toolkit-python/bin/python3" -m pip install --require-hashes --only-binary=:all: -r tests/requirements-linux-ci.txt
           echo "$RUNNER_TEMP/toolkit-python/bin" >> "$GITHUB_PATH"
           npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm run lint
-      - run: npm test
-      - run: sh tests/package-smoke.sh
-      - name: Checkout exact PR base for historical compatibility
+      - id: lint
+        run: npm run lint
+      - id: tests
+        env:
+          TOOLKIT_TEST_REPORT: ${{ runner.temp }}/toolkit-tests.txt
+        run: npm test
+      - id: package_smoke
+        run: sh tests/package-smoke.sh
+      - id: base_checkout
+        name: Checkout exact PR base for historical compatibility
         if: github.event_name == 'pull_request'
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: .toolkit-pr-base
           persist-credentials: false
-      - name: Compare independently packed PR base and candidate
+      - id: compatibility
+        name: Compare independently packed PR base and candidate
         if: github.event_name == 'pull_request'
         run: |
           set -eu
@@ -57,17 +69,20 @@ jobs:
           testkit="$1"
           contract="$base/tests/compatibility-contract.mjs"
           sh tests/compatibility-smoke.sh "$core" "$(sha256sum "$core" | cut -d ' ' -f 1)" "$testkit" "$(sha256sum "$testkit" | cut -d ' ' -f 1)" "$contract" "$(sha256sum "$contract" | cut -d ' ' -f 1)"
-      - name: Native Compose plugin (config only)
+      - id: compose
+        name: Native Compose plugin (config only)
         env:
           TOOLKIT_NATIVE_COMPOSE_MODE: plugin
         run: node tests/native/verify-compose.mjs
-      - name: Native dual-stack network fixture (disposable hosted runner)
+      - id: network
+        name: Native dual-stack network fixture (disposable hosted runner)
         env:
           TOOLKIT_NATIVE_DISPOSABLE_DOCKER: 'yes'
         run: |
           export TOOLKIT_NATIVE_DOCKER_CONTEXT="$(docker context show)"
           node tests/native/verify-networks.mjs
-      - name: Live exact-commit GitHub reads (reviewed main pushes only)
+      - id: github_reads
+        name: Live exact-commit GitHub reads (reviewed main pushes only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           TOOLKIT_NATIVE_GITHUB_REPOSITORY: ${{ github.repository }}
@@ -75,7 +90,29 @@ jobs:
           TOOLKIT_NATIVE_GITHUB_COMMIT: ${{ github.sha }}
           TOOLKIT_NATIVE_GITHUB_TOKEN: ${{ github.token }}
         run: node tests/native/verify-github.mjs
+      - name: Collect package results
+        id: results
+        if: always()
+        env:
+          CHECKS: ${{ toJSON(steps) }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os, pathlib
+          steps = json.loads(os.environ['CHECKS'])
+          report = []
+          for status in ('failure', 'cancelled', 'success', 'skipped'):
+              names = [key for key, step in steps.items() if step['outcome'] == status]
+              if names:
+                  report.append(status.capitalize() + ' — ' + ', '.join(names))
+          path = pathlib.Path(os.environ['RUNNER_TEMP']) / 'toolkit-tests.txt'
+          report.append(path.read_text() if path.exists() else 'No test totals available')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print('report=' + json.dumps('\n'.join(report)), file=out)
+          PYTHON
   image:
+    outputs:
+      amd64: ${{ steps.results.outputs.amd64 }}
+      arm64: ${{ steps.results.outputs.arm64 }}
     strategy:
       fail-fast: false
       matrix:
@@ -91,4 +128,50 @@ jobs:
         with:
           persist-credentials: false
       - name: Build and test candidate image on native architecture
+        env:
+          GITHUB_IMAGE_REPORT: ${{ runner.temp }}/toolkit-image.txt
         run: bash tests/verify-image.sh "${{ matrix.arch }}"
+
+      - name: Collect image result
+        id: results
+        if: always()
+        env:
+          ARCH: ${{ matrix.arch }}
+          RESULT: ${{ job.status }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os, pathlib
+          path = pathlib.Path(os.environ['RUNNER_TEMP']) / 'toolkit-image.txt'
+          arch = os.environ['ARCH']
+          text = path.read_text() if path.exists() else arch + ' — ' + os.environ['RESULT']
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print(arch + '=' + json.dumps(text), file=out)
+          PYTHON
+  summary:
+    name: Final verification summary
+    if: always()
+    needs: [packages, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Show all results
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os
+          jobs = json.loads(os.environ['RESULTS'])
+          passed = all(job['result'] == 'success' for job in jobs.values())
+          lines = ['Verification ' + ('PASSED' if passed else 'DID NOT PASS')]
+          for job, keys in [('packages', ['report']), ('image', ['amd64', 'arm64'])]:
+              lines.append(job.capitalize() + ' — ' + jobs[job]['result'])
+              for key in keys:
+                  value = jobs[job]['outputs'].get(key)
+                  lines.extend(json.loads(value).splitlines() if value else [key + ' details unavailable'])
+          text = '\n'.join('    ' + line for line in lines)
+          print(text)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              print('### Final verification summary\n', text, sep='\n', file=out)
+          if not passed:
+              raise SystemExit(1)
+          PYTHON

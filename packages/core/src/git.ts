@@ -67,9 +67,11 @@ if printf '%s\n' "$environment" | grep -q '^GIT_[A-Za-z0-9_]*='; then exit 31; e
 # and external worktree configuration. Git allows an assignment immediately
 # after a section header; fail closed on that form rather than miss an inline
 # worktree assignment. This is a conservative check, not a full Git parser.
+# Match literal brackets with POSIX bracket expressions. GNU awk expands
+# octal escapes before parsing regexes, creating an unmatched opening bracket.
 LC_ALL=C awk 'BEGIN {bad=0} {
  l=tolower($0); printable=l; gsub(/[ \t\r]/,"",printable)
- if (printable ~ /[[:cntrl:]]/ || l ~ /\357\273\277/ || l ~ /\\[[:space:]]*$/ || l ~ /^[[:space:]]*\133[[:space:]]*include/ || l ~ /^[[:space:]]*worktree[[:space:]]*([=]|$)/) bad=1
- if (l ~ /^[[:space:]]*\133/ && l !~ /^[[:space:]]*\133[^]]+\135[[:space:]]*([#;].*)?$/) bad=1
+ if (printable ~ /[[:cntrl:]]/ || l ~ /\357\273\277/ || l ~ /\\[[:space:]]*$/ || l ~ /^[[:space:]]*[[][[:space:]]*include/ || l ~ /^[[:space:]]*worktree[[:space:]]*([=]|$)/) bad=1
+ if (l ~ /^[[:space:]]*[[]/ && l !~ /^[[:space:]]*[[][^]]+[]][[:space:]]*([#;].*)?$/) bad=1
 } END {exit bad}' "$p/config"`,'sh',metadata],left());
 }

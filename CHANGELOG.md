@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-draft.33 — portable Git checks and consolidated CI reporting
+
+- Match literal brackets in Git configuration with POSIX bracket expressions for GNU awk and mawk. Exercise both when installed.
+- End npm test with overall totals, elapsed time, failure messages and relevant stack frames.
+- Collect package checks and both native image results in one final GitHub Actions summary, including failed and skipped checks.
+
 ## Development draft 32 — verification and utility image
 
 - Add end-of-log and GitHub job summaries for test failures and native image checks.

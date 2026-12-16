@@ -22,7 +22,7 @@ finish() {
         tail -6 "$log"
       fi | cut -c1-300 | sed 's/^/    /'
     fi
-  } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  } | tee -a "${GITHUB_IMAGE_REPORT:-${GITHUB_STEP_SUMMARY:-/dev/null}}"
   rm -f "$log"
   exit "$status"
 }
