@@ -1,0 +1,76 @@
+TAP version 13
+# Subtest: enhanced diagnostics conceal encryption keys in env, inline, JSON, YAML and partial output
+ok 1 - enhanced diagnostics conceal encryption keys in env, inline, JSON, YAML and partial output
+  ---
+  duration_ms: 3.055554
+  type: 'test'
+  ...
+# Subtest: remote file publication verifies exact destination even if publication tool falsely reports success
+ok 2 - remote file publication verifies exact destination even if publication tool falsely reports success
+  ---
+  duration_ms: 103.621291
+  type: 'test'
+  ...
+# Subtest: remote publication detects changed destination permissions or content without deleting published files
+ok 3 - remote publication detects changed destination permissions or content without deleting published files
+  ---
+  duration_ms: 83.215998
+  type: 'test'
+  ...
+# Subtest: remote publication retains support for explicitly selected non-readable file modes
+ok 4 - remote publication retains support for explicitly selected non-readable file modes
+  ---
+  duration_ms: 77.697522
+  type: 'test'
+  ...
+# Subtest: enhanced diagnostics redact scheme-less credential-bearing Git remotes
+ok 5 - enhanced diagnostics redact scheme-less credential-bearing Git remotes
+  ---
+  duration_ms: 3.479131
+  type: 'test'
+  ...
+# Subtest: enhanced remote diagnostics preserve ordinary SSH remotes and unrelated text
+ok 6 - enhanced remote diagnostics preserve ordinary SSH remotes and unrelated text
+  ---
+  duration_ms: 0.813293
+  type: 'test'
+  ...
+# Subtest: trusted checkout checks effective Git origin as well as stored remote without modifying checkout
+ok 7 - trusted checkout checks effective Git origin as well as stored remote without modifying checkout
+  ---
+  duration_ms: 101.615375
+  type: 'test'
+  ...
+# Subtest: diagnostics conceal inline suffix credentials and malformed remote host evidence
+ok 8 - diagnostics conceal inline suffix credentials and malformed remote host evidence
+  ---
+  duration_ms: 3.863989
+  type: 'test'
+  ...
+# Subtest: resolved exclusive ownership check counts duplicates, preserves other namespaces and rejects invalid declarations
+ok 9 - resolved exclusive ownership check counts duplicates, preserves other namespaces and rejects invalid declarations
+  ---
+  duration_ms: 0.674414
+  type: 'test'
+  ...
+# Subtest: exact native preflight opts into exclusivity without changing required-tag subset behavior
+ok 10 - exact native preflight opts into exclusivity without changing required-tag subset behavior
+  ---
+  duration_ms: 5.314409
+  type: 'test'
+  ...
+# Subtest: exclusive ownership declaration is snapshotted before native reads; getters never invoked
+ok 11 - exclusive ownership declaration is snapshotted before native reads; getters never invoked
+  ---
+  duration_ms: 0.573983
+  type: 'test'
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 336.90654

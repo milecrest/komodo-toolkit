@@ -1,0 +1,12 @@
+Actual native binaries: Periphery and km 2.3.4
+file:///tmp/kt29/candidate/packages/core/dist/local-command.js:32
+            return; settled = true; clearTimeout(timer); kill(); child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy(); reject(new Error(message)); };
+                                                                                                                                               ^
+
+Error: Local command timed out; process cleanup attempted
+    at fail (file:///tmp/kt29/candidate/packages/core/dist/local-command.js:32:144)
+    at Timeout.<anonymous> (file:///tmp/kt29/candidate/packages/core/dist/local-command.js:33:40)
+    at listOnTimeout (node:internal/timers:588:17)
+    at process.processTimers (node:internal/timers:523:7)
+
+Node.js v22.16.0

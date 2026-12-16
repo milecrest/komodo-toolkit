@@ -1,0 +1,4 @@
+[[stack]]
+name = {{config:APP_NAME}}
+[stack.config]
+server = {{config:SERVER}}

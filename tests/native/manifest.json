@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "application": "toolkit-native-fixture",
+  "configuration": {
+    "path": "tests/native/settings.env",
+    "format": "env",
+    "schema": {
+      "version": 1,
+      "fields": [
+        {"key": "PORT", "type": "integer", "required": true, "min": 1, "max": 65535},
+        {"key": "NAME", "type": "string", "required": true},
+        {"key": "SERVER", "type": "string", "required": true}
+      ]
+    }
+  },
+  "form": {"schemaOutput": "form-schema.json"},
+  "variable": {"name": "TOOLKIT_NATIVE_FIXTURE_SETTINGS", "fields": {"port": "PORT", "server": "SERVER"}, "resourceOutput": "variables.toml"},
+  "actions": {
+    "output": "actions.toml",
+    "entries": [
+      {"name": "toolkit-native-fixture-action", "entry": "tests/native/action-entry.mjs", "tags": ["toolkit-native-fixture"]},
+      {"name": "toolkit-native-fixture-terminal", "entry": "tests/native/terminal-entry.mjs", "tags": ["toolkit-native-fixture"]}
+    ]
+  }
+}

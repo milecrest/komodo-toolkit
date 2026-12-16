@@ -1,0 +1,14 @@
+Actual native binaries: Periphery and km 2.3.4
+Real isolated Periphery version endpoint, toolkit TCP/connect/readiness and occupied-port probe passed.
+Authenticated native Periphery websocket and GetVersion RPC passed (isolated legacy passkey).
+Native Periphery short and near-limit long PTY commands, literal argv, UTF-8 stdin, separate streams, nonzero exit, invalid UTF-8 and output-budget failures passed.
+Native Periphery sustained framed output and literal reserved-marker data passed.
+Toolkit tool discovery, path metadata, CIDR and TCP probes passed through actual native terminal transport.
+Native Periphery remote atomic publication, exact bytes and permissions, existing-file/directory refusal, explicit replacement and missing-tool diagnostics passed.
+Actual Periphery staging preflight rejected missing host tools without starting Docker or cleanup.
+Actual Periphery terminal staged >24KiB of runner files through a synthetic Docker endpoint; real extractor verified exact bytes. Docker isolation NOT tested.
+Actual Periphery Git metadata preflight, NUL-delimited enumeration, hard-link, external alternates, inline worktree and BOM include rejection passed.
+Actual Periphery shared hostname validator and interactive retry passed.
+Native Periphery literal reserved-marker form label and public answers passed after prompt display.
+Native Periphery public form input, retry, confirmation, cancellation, oversize rejection and scoped terminal cleanup passed; unrelated terminal preserved.
+Docker, Core HTTP API, Core Action execution and Resource Sync remain untested.

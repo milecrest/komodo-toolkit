@@ -1,0 +1,12 @@
+PASS: 401 with -w code → http_auth (code=401)
+PASS: 200 OK → http_ok (code=200)
+PASS: 403 forbidden → http_auth (code=403)
+PASS: 404 not found → http_not_found (code=404)
+PASS: 500 error → http_error (code=500)
+PASS: TLS failure → tls_fail (code=none)
+PASS: connection refused → refused (code=none)
+PASS: timeout → timeout (code=none)
+PASS: docker missing image (no HTTP response) → infra (code=none)
+PASS: first-time image download chatter then HTTP 401 → http_auth (code=401)
+PASS: exit0 no code → other (code=none)
+All http-classify behavioral tests passed

@@ -1,0 +1,97 @@
+name: Verify toolkit (no publication)
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: '22.16.0'
+          package-manager-cache: false
+      - name: Install locked build and test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/toolkit-python"
+          "$RUNNER_TEMP/toolkit-python/bin/python3" -m pip install --require-hashes --only-binary=:all: -r tests/requirements-linux-ci.txt
+          echo "$RUNNER_TEMP/toolkit-python/bin" >> "$GITHUB_PATH"
+          npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run lint
+      - run: npm test
+      - run: sh tests/package-smoke.sh
+      - name: Checkout exact PR base for historical compatibility
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .toolkit-pr-base
+          persist-credentials: false
+      - name: Compare independently packed PR base and candidate
+        if: github.event_name == 'pull_request'
+        run: |
+          set -eu
+          base="$GITHUB_WORKSPACE/.toolkit-pr-base"
+          artifacts="$(mktemp -d "$RUNNER_TEMP/toolkit-base.XXXXXXXX")"
+          trap 'rm -rf -- "$artifacts"' EXIT
+          (
+            cd "$base"
+            npm ci --ignore-scripts --no-audit --no-fund
+            npm run build
+            npm pack --ignore-scripts --workspace @komodo-toolkit/core --workspace @komodo-toolkit/testkit --pack-destination "$artifacts"
+          )
+          set -- "$artifacts"/komodo-toolkit-core-*.tgz
+          test "$#" -eq 1
+          test -f "$1"
+          core="$1"
+          set -- "$artifacts"/komodo-toolkit-testkit-*.tgz
+          test "$#" -eq 1
+          test -f "$1"
+          testkit="$1"
+          contract="$base/tests/compatibility-contract.mjs"
+          sh tests/compatibility-smoke.sh "$core" "$(sha256sum "$core" | cut -d ' ' -f 1)" "$testkit" "$(sha256sum "$testkit" | cut -d ' ' -f 1)" "$contract" "$(sha256sum "$contract" | cut -d ' ' -f 1)"
+      - name: Native Compose plugin (config only)
+        env:
+          TOOLKIT_NATIVE_COMPOSE_MODE: plugin
+        run: node tests/native/verify-compose.mjs
+      - name: Native dual-stack network fixture (disposable hosted runner)
+        env:
+          TOOLKIT_NATIVE_DISPOSABLE_DOCKER: 'yes'
+        run: |
+          export TOOLKIT_NATIVE_DOCKER_CONTEXT="$(docker context show)"
+          node tests/native/verify-networks.mjs
+      - name: Live exact-commit GitHub reads (reviewed main pushes only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          TOOLKIT_NATIVE_GITHUB_REPOSITORY: ${{ github.repository }}
+          TOOLKIT_NATIVE_GITHUB_BRANCH: main
+          TOOLKIT_NATIVE_GITHUB_COMMIT: ${{ github.sha }}
+          TOOLKIT_NATIVE_GITHUB_TOKEN: ${{ github.token }}
+        run: node tests/native/verify-github.mjs
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Build and test candidate image on native architecture
+        run: |
+          docker build --platform linux/${{ matrix.arch }} --build-arg IMAGE_VERSION="$(cat images/infra-utility/VERSION)" --tag toolkit-utility:ci images/infra-utility
+          test "$(docker image inspect --format '{{.Architecture}}' toolkit-utility:ci)" = "${{ matrix.arch }}"
+          docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 --pids-limit 64 --memory 256m --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777 --tmpfs /work:rw,noexec,nosuid,nodev,size=64m,mode=1777 --entrypoint sh toolkit-utility:ci -s < images/infra-utility/selftest.sh

@@ -1,0 +1,4 @@
+Actual upstream client and toolkit interfaces compile together under strict TypeScript (Version 5.8.3).
+Actual native client exact Get requests exercised for all six supported resource kinds, including synthetic absent/denied envelopes.
+Actual upstream client exact resource preflight and native image pull HTTP request/Update shapes passed against synthetic endpoints.
+Actual upstream client: HTTP request shape, ordinary/owned variable operations, foreign collision refusal, native tag/provider account selection, Update polling, split terminal stream, reserved-marker form text and cleanup passed against synthetic loopback endpoints. Core and auth server are NOT tested.

@@ -1,0 +1,7 @@
+# Python packages baked into the utility image (installed at build time only).
+# Every entry is version-pinned and hash-verified (pip --require-hashes --only-binary).
+# Hashes cover the musllinux wheels for linux/amd64 and linux/arm64 (Python 3.12).
+# To update: change the version, then regenerate both hashes after verifying available artifacts.
+pyyaml==6.0.4 \
+    --hash=sha256:f5c410f9e2ffc9286279a46f2e8c107edaf3b1123510af59c828a9c15b23c9db \
+    --hash=sha256:84e97378010f3da8daf673b82d39ed638098d236a1b760d61c0c1348a642bd70

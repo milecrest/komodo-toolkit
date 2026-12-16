@@ -1,0 +1,3 @@
+Actual native binaries: Periphery and km 2.3.4
+Real isolated Periphery version endpoint, toolkit TCP/connect/readiness and occupied-port probe passed.
+Docker, Core RPC, authenticated websocket, Action/PTY and Resource Sync are not tested by this fixture.

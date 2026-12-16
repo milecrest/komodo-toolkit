@@ -1,0 +1,3 @@
+inline suffix: Draft 29 exposed fixture; Draft 30 concealed it
+malformed host: Draft 29 exposed fixture; Draft 30 concealed it
+quote inside double-quoted remote: Draft 29 exposed fixture; Draft 30 concealed it

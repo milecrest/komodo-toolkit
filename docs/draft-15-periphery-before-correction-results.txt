@@ -1,0 +1,21 @@
+Actual native binaries: Periphery and km 2.3.4
+Real isolated Periphery version endpoint, toolkit TCP/connect/readiness and occupied-port probe passed.
+Authenticated native Periphery websocket and GetVersion RPC passed (isolated legacy passkey).
+Native Periphery short and near-limit long PTY commands, literal argv, UTF-8 stdin, separate streams, nonzero exit, invalid UTF-8 and output-budget failures passed.
+Native Periphery sustained framed output and literal reserved-marker data passed.
+Toolkit tool discovery, path metadata, CIDR and TCP probes passed through actual native terminal transport.
+file:///mnt/data/draft15-work/komodo-toolkit/packages/core/dist/terminal.js:115
+            throw new Error('Terminal input not confirmed');
+                  ^
+
+Error: Terminal input not confirmed
+    at ask (file:///mnt/data/draft15-work/komodo-toolkit/packages/core/dist/terminal.js:115:19)
+    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at async Object.prompt (file:///mnt/data/draft15-work/komodo-toolkit/packages/core/dist/schema.js:183:27)
+    at async file:///mnt/data/draft15-work/komodo-toolkit/packages/core/dist/schema.js:144:31
+    at async within (file:///mnt/data/draft15-work/komodo-toolkit/packages/core/dist/action.js:46:16)
+    at async collectTerminalConfiguration (file:///mnt/data/draft15-work/komodo-toolkit/packages/core/dist/terminal.js:129:16)
+    at async verifyNativeTerminals (file:///mnt/data/draft15-work/komodo-toolkit/tests/native/periphery-terminal-fixture.mjs:74:23)
+    at async file:///mnt/data/draft15-work/komodo-toolkit/tests/native/verify-periphery.mjs:47:23
+
+Node.js v22.16.0

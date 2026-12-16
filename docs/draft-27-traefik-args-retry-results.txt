@@ -1,0 +1,17 @@
+PASS: verify defaults to local
+PASS: verify local
+PASS: verify remote
+PASS: verify invalid rejected
+PASS: verify local remote rejected
+PASS: verify --password-file rejected
+PASS: enable-remote rejects scope
+PASS: validate-host rejects remote
+PASS: remote-state: intentional local-only skips remote verify
+PASS: remote-state: unauthorized running Cloudflared fails
+PASS: remote-state: authorized+operational runs remote verify
+PASS: remote-state: authorized+enabled but stopped is unexpected failure
+PASS: remote-state: authorized but intentionally disabled skips remote verify
+PASS: remote-state: authorized without operational record is not intentional disablement
+PASS: remote-state: re-enabled after intentional disable (authorization preserved)
+PASS: remote-state: failed Docker inspection is not intentional disablement
+RESULT: test-run-komodo-op-args PASSED

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "application": "example-app",
+  "configuration": {
+    "path": "config/site.env", "format": "env",
+    "schema": { "version": 1, "fields": [
+      { "key": "APP_NAME", "label": "Stack name", "type": "string", "required": true },
+      { "key": "PORT", "label": "Port", "type": "integer", "default": 8080, "min": 1, "max": 65535 },
+      { "key": "SERVER", "label": "Komodo server", "type": "string", "required": true }
+    ] }
+  },
+  "variable": { "name": "EXAMPLE_SETTINGS", "description": "example.org/team/example-app/production", "shape": { "network": { "port": "PORT" } } },
+  "resourceTemplates": [{ "entry": "templates/stack.toml", "output": "komodo/stack.toml" }]
+}

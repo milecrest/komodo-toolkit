@@ -1,0 +1,162 @@
+
+> komodo-toolkit-development@0.1.0-draft.2 test
+> npm run build && node --test tests/*.test.mjs
+
+
+> komodo-toolkit-development@0.1.0-draft.2 build
+> tsc -p packages/core && tsc -p packages/testkit
+
+TAP version 13
+# Subtest: shell quoting preserves hostile-looking arguments literally
+ok 1 - shell quoting preserves hostile-looking arguments literally
+  ---
+  duration_ms: 17.027522
+  type: 'test'
+  ...
+# Subtest: UTF-8 base64, SHA-256
+ok 2 - UTF-8 base64, SHA-256
+  ---
+  duration_ms: 6.23956
+  type: 'test'
+  ...
+# Subtest: redaction and allowed args
+ok 3 - redaction and allowed args
+  ---
+  duration_ms: 0.546473
+  type: 'test'
+  ...
+# Subtest: bounded waits, cancellation, rejection, invalid budgets
+ok 4 - bounded waits, cancellation, rejection, invalid budgets
+  ---
+  duration_ms: 5.688109
+  type: 'test'
+  ...
+# Subtest: strict absence classification
+ok 5 - strict absence classification
+  ---
+  duration_ms: 0.35791
+  type: 'test'
+  ...
+# Subtest: read variable: success, exact absence, denied, malformed, secret
+ok 6 - read variable: success, exact absence, denied, malformed, secret
+  ---
+  duration_ms: 1.685128
+  type: 'test'
+  ...
+# Subtest: explicit variable create/update, no write to secret or on failed read
+ok 7 - explicit variable create/update, no write to secret or on failed read
+  ---
+  duration_ms: 0.747727
+  type: 'test'
+  ...
+# Subtest: poll update, remote failure, wrong identity and timeout
+ok 8 - poll update, remote failure, wrong identity and timeout
+  ---
+  duration_ms: 19.218763
+  type: 'test'
+  ...
+# Subtest: literal env parsing and comment-preserving patch
+ok 9 - literal env parsing and comment-preserving patch
+  ---
+  duration_ms: 0.925294
+  type: 'test'
+  ...
+# Subtest: JSON projection is exact, explicit and rejects unsafe inputs
+ok 10 - JSON projection is exact, explicit and rejects unsafe inputs
+  ---
+  duration_ms: 0.618332
+  type: 'test'
+  ...
+# Subtest: strict mocks reject unexpected calls and unused fixtures
+ok 11 - strict mocks reject unexpected calls and unused fixtures
+  ---
+  duration_ms: 0.214333
+  type: 'test'
+  ...
+# Subtest: schema: typed env, defaults, conditional fields, choices and validation
+ok 12 - schema: typed env, defaults, conditional fields, choices and validation
+  ---
+  duration_ms: 3.881983
+  type: 'test'
+  ...
+# Subtest: interactive form shares noninteractive validation; retries, confirmation and cancellation
+ok 13 - interactive form shares noninteractive validation; retries, confirmation and cancellation
+  ---
+  duration_ms: 8.096938
+  type: 'test'
+  ...
+# Subtest: manifest: exact application projection, resource generation from same file, deterministic no writes
+ok 14 - manifest: exact application projection, resource generation from same file, deterministic no writes
+  ---
+  duration_ms: 2456.537815
+  type: 'test'
+  ...
+# Subtest: native TOML serializes source and hostile-looking data literally
+ok 15 - native TOML serializes source and hostile-looking data literally
+  ---
+  duration_ms: 1510.037663
+  type: 'test'
+  ...
+# Subtest: bundling rejects warnings, external imports and multiple outputs
+ok 16 - bundling rejects warnings, external imports and multiple outputs
+  ---
+  duration_ms: 0.470778
+  type: 'test'
+  ...
+# Subtest: host path and utility arguments fail closed on unsafe input
+ok 17 - host path and utility arguments fail closed on unsafe input
+  ---
+  duration_ms: 1.025632
+  type: 'test'
+  ...
+# Subtest: Compose fallback and Docker inspection use exact argv
+ok 18 - Compose fallback and Docker inspection use exact argv
+  ---
+  duration_ms: 0.633473
+  type: 'test'
+  ...
+# Subtest: read exact committed Git file, not dirty checkout or symlink
+ok 19 - read exact committed Git file, not dirty checkout or symlink
+  ---
+  duration_ms: 48.273174
+  type: 'test'
+  ...
+# Subtest: explicit artifact writes: no overwrite by default, no traversal or symlink
+ok 20 - explicit artifact writes: no overwrite by default, no traversal or symlink
+  ---
+  duration_ms: 8.381363
+  type: 'test'
+  ...
+# Subtest: terminal command requires confirmed exit, bounded output and cleanup
+ok 21 - terminal command requires confirmed exit, bounded output and cleanup
+  ---
+  duration_ms: 1.64907
+  type: 'test'
+  ...
+# Subtest: nested explicit projections retain exact declared shape and reject unsafe leaves
+ok 22 - nested explicit projections retain exact declared shape and reject unsafe leaves
+  ---
+  duration_ms: 0.982267
+  type: 'test'
+  ...
+# Subtest: local runner preserves literal argv, limits output and bounds wait
+ok 23 - local runner preserves literal argv, limits output and bounds wait
+  ---
+  duration_ms: 40.977148
+  type: 'test'
+  ...
+# Subtest: plain terminal questions and explicit proposed file formatting use the shared schema
+ok 24 - plain terminal questions and explicit proposed file formatting use the shared schema
+  ---
+  duration_ms: 1.79587
+  type: 'test'
+  ...
+1..24
+# tests 24
+# suites 0
+# pass 24
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 4155.76199

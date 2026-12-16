@@ -1,0 +1,2 @@
+Validated 4 native resource file(s).
+Actual source schema rejects wrong native field types and mixed aliases; valid plural alias passed. Action source was not bundled or executed.

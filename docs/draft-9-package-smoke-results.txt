@@ -1,0 +1,71 @@
+npm notice
+npm notice package: @komodo-toolkit/core@0.1.0-draft.9
+npm notice Tarball Contents
+npm notice 1.1kB LICENSE
+npm notice 1.2kB dist/action.d.ts
+npm notice 4.2kB dist/action.js
+npm notice 1.1kB dist/config.d.ts
+npm notice 5.4kB dist/config.js
+npm notice 777B dist/files.d.ts
+npm notice 4.0kB dist/files.js
+npm notice 911B dist/git.d.ts
+npm notice 2.2kB dist/git.js
+npm notice 963B dist/github.d.ts
+npm notice 5.5kB dist/github.js
+npm notice 2.9kB dist/host-checks.d.ts
+npm notice 8.5kB dist/host-checks.js
+npm notice 2.5kB dist/host.d.ts
+npm notice 8.8kB dist/host.js
+npm notice 456B dist/index.d.ts
+npm notice 456B dist/index.js
+npm notice 222B dist/json.d.ts
+npm notice 2.0kB dist/json.js
+npm notice 3.2kB dist/komodo.d.ts
+npm notice 12.5kB dist/komodo.js
+npm notice 342B dist/local-command.d.ts
+npm notice 2.8kB dist/local-command.js
+npm notice 2.6kB dist/manifest.d.ts
+npm notice 12.2kB dist/manifest.js
+npm notice 762B dist/packaging.d.ts
+npm notice 838B dist/packaging.js
+npm notice 1.7kB dist/resources.d.ts
+npm notice 7.2kB dist/resources.js
+npm notice 1.8kB dist/schema.d.ts
+npm notice 9.7kB dist/schema.js
+npm notice 911B dist/structured.d.ts
+npm notice 4.2kB dist/structured.js
+npm notice 660B dist/terminal-runner.d.ts
+npm notice 6.8kB dist/terminal-runner.js
+npm notice 1.9kB dist/terminal.d.ts
+npm notice 7.3kB dist/terminal.js
+npm notice 385B package.json
+npm notice Tarball Details
+npm notice name: @komodo-toolkit/core
+npm notice version: 0.1.0-draft.9
+npm notice filename: komodo-toolkit-core-0.1.0-draft.9.tgz
+npm notice package size: 36.5 kB
+npm notice unpacked size: 130.9 kB
+npm notice shasum: a144da58dbaf3c170e0874c82456dd65261de3a8
+npm notice integrity: sha512-T8ULugx4QWlP4[...]L5m3+uTilJaGw==
+npm notice total files: 38
+npm notice
+npm notice
+npm notice package: @komodo-toolkit/testkit@0.1.0-draft.8
+npm notice Tarball Contents
+npm notice 1.1kB LICENSE
+npm notice 2.8kB dist/index.d.ts
+npm notice 4.1kB dist/index.js
+npm notice 388B package.json
+npm notice Tarball Details
+npm notice name: @komodo-toolkit/testkit
+npm notice version: 0.1.0-draft.8
+npm notice filename: komodo-toolkit-testkit-0.1.0-draft.8.tgz
+npm notice package size: 2.8 kB
+npm notice unpacked size: 8.3 kB
+npm notice shasum: 82fbcc9848a3d83ae36faa23dec554cc3875fea3
+npm notice integrity: sha512-pQpbzo1PHepTL[...]bcABjMP/9iJhQ==
+npm notice total files: 4
+npm notice
+
+added 2 packages in 298ms
+Installed package smoke and TypeScript consumer checks passed.

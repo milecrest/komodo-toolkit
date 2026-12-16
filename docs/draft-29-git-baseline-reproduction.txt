@@ -1,0 +1,28 @@
+TAP version 13
+# Subtest: trusted checkout checks effective Git origin as well as stored remote without modifying checkout
+not ok 1 - trusted checkout checks effective Git origin as well as stored remote without modifying checkout
+  ---
+  duration_ms: 99.587544
+  type: 'test'
+  location: '/tmp/kt29/candidate/tests/draft29.test.mjs:43:1'
+  failureType: 'testCodeFailure'
+  error: 'Missing expected rejection.'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  operator: 'rejects'
+  stack: |-
+    process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+    async TestContext.<anonymous> (file:///tmp/kt29/candidate/tests/draft29.test.mjs:58:3)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 0
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 194.159789

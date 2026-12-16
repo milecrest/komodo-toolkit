@@ -1,0 +1,2 @@
+22 core declaration files identical
+One Testkit declaration file also identical

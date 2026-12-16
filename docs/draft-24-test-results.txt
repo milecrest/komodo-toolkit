@@ -1,0 +1,1020 @@
+
+> komodo-toolkit-development@0.1.0-draft.24 test
+> npm run build && node --test --test-concurrency=1 tests/*.test.mjs
+
+
+> komodo-toolkit-development@0.1.0-draft.24 build
+> tsc -p packages/core && tsc -p packages/testkit
+
+TAP version 13
+# Subtest: shell quoting preserves hostile-looking arguments literally
+ok 1 - shell quoting preserves hostile-looking arguments literally
+  ---
+  duration_ms: 17.597389
+  type: 'test'
+  ...
+# Subtest: UTF-8 base64, SHA-256
+ok 2 - UTF-8 base64, SHA-256
+  ---
+  duration_ms: 5.879444
+  type: 'test'
+  ...
+# Subtest: redaction and allowed args
+ok 3 - redaction and allowed args
+  ---
+  duration_ms: 0.719267
+  type: 'test'
+  ...
+# Subtest: bounded waits, cancellation, rejection, invalid budgets
+ok 4 - bounded waits, cancellation, rejection, invalid budgets
+  ---
+  duration_ms: 5.46653
+  type: 'test'
+  ...
+# Subtest: strict absence classification
+ok 5 - strict absence classification
+  ---
+  duration_ms: 0.444792
+  type: 'test'
+  ...
+# Subtest: read variable: success, exact absence, denied, malformed, secret
+ok 6 - read variable: success, exact absence, denied, malformed, secret
+  ---
+  duration_ms: 1.321847
+  type: 'test'
+  ...
+# Subtest: explicit variable create/update, no write to secret or on failed read
+ok 7 - explicit variable create/update, no write to secret or on failed read
+  ---
+  duration_ms: 0.76089
+  type: 'test'
+  ...
+# Subtest: poll update, remote failure, wrong identity and timeout
+ok 8 - poll update, remote failure, wrong identity and timeout
+  ---
+  duration_ms: 15.106866
+  type: 'test'
+  ...
+# Subtest: literal env parsing and comment-preserving patch
+ok 9 - literal env parsing and comment-preserving patch
+  ---
+  duration_ms: 0.99991
+  type: 'test'
+  ...
+# Subtest: JSON projection is exact, explicit and rejects unsafe inputs
+ok 10 - JSON projection is exact, explicit and rejects unsafe inputs
+  ---
+  duration_ms: 0.616341
+  type: 'test'
+  ...
+# Subtest: strict mocks reject unexpected calls and unused fixtures
+ok 11 - strict mocks reject unexpected calls and unused fixtures
+  ---
+  duration_ms: 0.245571
+  type: 'test'
+  ...
+# Subtest: native variable name constraints are checked before any API request or generation read
+ok 12 - native variable name constraints are checked before any API request or generation read
+  ---
+  duration_ms: 4.798731
+  type: 'test'
+  ...
+# Subtest: oversized native variable payloads are rejected even when manifest has no Resource Sync output
+ok 13 - oversized native variable payloads are rejected even when manifest has no Resource Sync output
+  ---
+  duration_ms: 1.669112
+  type: 'test'
+  ...
+# Subtest: malformed terminal completion sequences fail closed rather than return success
+ok 14 - malformed terminal completion sequences fail closed rather than return success
+  ---
+  duration_ms: 2.526708
+  type: 'test'
+  ...
+# Subtest: terminal form rejects malformed finish callbacks and output following completion
+ok 15 - terminal form rejects malformed finish callbacks and output following completion
+  ---
+  duration_ms: 1.978119
+  type: 'test'
+  ...
+# Subtest: host checks reject sparse or malformed declarations before invoking any runner or path inspection
+ok 16 - host checks reject sparse or malformed declarations before invoking any runner or path inspection
+  ---
+  duration_ms: 0.870295
+  type: 'test'
+  ...
+# Subtest: long native command payload survives a real Linux PTY without canonical truncation
+ok 17 - long native command payload survives a real Linux PTY without canonical truncation
+  ---
+  duration_ms: 1044.978938
+  type: 'test'
+  ...
+# Subtest: terminal mock recognizes the noncanonical shell without weakening terminal ownership checks
+ok 18 - terminal mock recognizes the noncanonical shell without weakening terminal ownership checks
+  ---
+  duration_ms: 0.551583
+  type: 'test'
+  ...
+# Subtest: form rejects an oversized native prompt before opening a terminal, and a possibly truncated canonical answer
+ok 19 - form rejects an oversized native prompt before opening a terminal, and a possibly truncated canonical answer
+  ---
+  duration_ms: 3.836177
+  type: 'test'
+  ...
+# Subtest: native terminal requests reject malformed Unicode before any terminal operation
+ok 20 - native terminal requests reject malformed Unicode before any terminal operation
+  ---
+  duration_ms: 4.667983
+  type: 'test'
+  ...
+# Subtest: variable descriptions reject malformed Unicode before native writes or manifest reads
+ok 21 - variable descriptions reject malformed Unicode before native writes or manifest reads
+  ---
+  duration_ms: 2.834403
+  type: 'test'
+  ...
+# Subtest: bundled Action must parse as a strict async body, not just a standalone ESM file
+ok 22 - bundled Action must parse as a strict async body, not just a standalone ESM file
+  ---
+  duration_ms: 2.1776
+  type: 'test'
+  ...
+# Subtest: native identity validation rejects names that Core normalizes or refuses
+ok 23 - native identity validation rejects names that Core normalizes or refuses
+  ---
+  duration_ms: 2.191552
+  type: 'test'
+  ...
+# Subtest: native Update rejects impossible statuses and ambiguous identities without further requests
+ok 24 - native Update rejects impossible statuses and ambiguous identities without further requests
+  ---
+  duration_ms: 6.487082
+  type: 'test'
+  ...
+# Subtest: resource names that native Core interprets as Mongo IDs are rejected before generation
+ok 25 - resource names that native Core interprets as Mongo IDs are rejected before generation
+  ---
+  duration_ms: 1.26385
+  type: 'test'
+  ...
+# Subtest: native resource header generation preserves TOML without literal interpolation tokens in Action-facing source
+ok 26 - native resource header generation preserves TOML without literal interpolation tokens in Action-facing source
+  ---
+  duration_ms: 2.427589
+  type: 'test'
+  ...
+# Subtest: native public form display text cannot collide with the upstream exit protocol
+ok 27 - native public form display text cannot collide with the upstream exit protocol
+  ---
+  duration_ms: 32.694797
+  type: 'test'
+  ...
+# Subtest: approved GitHub branch, file, and complete subtree are exact-commit operations
+ok 28 - approved GitHub branch, file, and complete subtree are exact-commit operations
+  ---
+  duration_ms: 39.703672
+  type: 'test'
+  ...
+# Subtest: GitHub rejects corrupt, binary, unsafe, incomplete and denied reads
+ok 29 - GitHub rejects corrupt, binary, unsafe, incomplete and denied reads
+  ---
+  duration_ms: 7.388234
+  type: 'test'
+  ...
+# Subtest: Compose selection checks numeric versions, no explicit fallback, and both effective legacy settings
+ok 30 - Compose selection checks numeric versions, no explicit fallback, and both effective legacy settings
+  ---
+  duration_ms: 0.981453
+  type: 'test'
+  ...
+# Subtest: remote atomic publication uses exact destinations, permissions, and create-only race protection
+ok 31 - remote atomic publication uses exact destinations, permissions, and create-only race protection
+  ---
+  duration_ms: 170.951643
+  type: 'test'
+  ...
+# Subtest: enhanced redaction sanitizes common assignments, multiline keys and progress without changing legacy redact
+ok 32 - enhanced redaction sanitizes common assignments, multiline keys and progress without changing legacy redact
+  ---
+  duration_ms: 2.842405
+  type: 'test'
+  ...
+# Subtest: same configuration validators apply to forms, files, generated artifacts and custom definitions
+ok 33 - same configuration validators apply to forms, files, generated artifacts and custom definitions
+  ---
+  duration_ms: 1406.715722
+  type: 'test'
+  ...
+# Subtest: fresh network evidence validates reuse, overlaps, exact exclusions and incomplete or changed enumerations
+ok 34 - fresh network evidence validates reuse, overlaps, exact exclusions and incomplete or changed enumerations
+  ---
+  duration_ms: 3.543545
+  type: 'test'
+  ...
+# Subtest: Git metadata preflight is filesystem-only and rejects links, permissions, external references and unverifiable ACLs
+ok 35 - Git metadata preflight is filesystem-only and rejects links, permissions, external references and unverifiable ACLs
+  ---
+  duration_ms: 205.848637
+  type: 'test'
+  ...
+# Subtest: diagnostics report all missing tools without mutation or unsolicited logging
+ok 36 - diagnostics report all missing tools without mutation or unsolicited logging
+  ---
+  duration_ms: 3.160134
+  type: 'test'
+  ...
+# Subtest: resource preflight uses six native exact Get calls, distinguishes ownership, denial, and absence
+ok 37 - resource preflight uses six native exact Get calls, distinguishes ownership, denial, and absence
+  ---
+  duration_ms: 3.286686
+  type: 'test'
+  ...
+# Subtest: native image pull verifies deployment, daemon and Update target, then live repository digest exactly once
+ok 38 - native image pull verifies deployment, daemon and Update target, then live repository digest exactly once
+  ---
+  duration_ms: 5.593111
+  type: 'test'
+  ...
+# Subtest: utility staging uses bounded archive and real extraction code on isolated synthetic Docker endpoint
+ok 39 - utility staging uses bounded archive and real extraction code on isolated synthetic Docker endpoint
+  ---
+  duration_ms: 2910.35887
+  type: 'test'
+  ...
+# Subtest: exact remote GitHub reads reject failed subtrees, wrong identities, invalid options and timeout without leaking credentials
+ok 40 - exact remote GitHub reads reject failed subtrees, wrong identities, invalid options and timeout without leaking credentials
+  ---
+  duration_ms: 53.87794
+  type: 'test'
+  ...
+# Subtest: remote atomic writer refuses altered stdin and unavailable publication without changing original or retaining a temporary file
+ok 41 - remote atomic writer refuses altered stdin and unavailable publication without changing original or retaining a temporary file
+  ---
+  duration_ms: 67.088601
+  type: 'test'
+  ...
+# Subtest: new diagnostic sanitizer handles multiline env and YAML blank lines, partial quoted JSON and explicit literals
+ok 42 - new diagnostic sanitizer handles multiline env and YAML blank lines, partial quoted JSON and explicit literals
+  ---
+  duration_ms: 1.388277
+  type: 'test'
+  ...
+# Subtest: selected validators reject invalid Unicode and skip optional/inactive fields consistently
+ok 43 - selected validators reject invalid Unicode and skip optional/inactive fields consistently
+  ---
+  duration_ms: 1.772809
+  type: 'test'
+  ...
+# Subtest: fresh network evidence refuses wrong gateway, unknown IPAM driver, duplicate IDs and disappearance
+ok 44 - fresh network evidence refuses wrong gateway, unknown IPAM driver, duplicate IDs and disappearance
+  ---
+  duration_ms: 1.825307
+  type: 'test'
+  ...
+# Subtest: Git metadata is inspected before config reads and rejects hard links, external alternates, and wrong metadata types
+ok 45 - Git metadata is inspected before config reads and rejects hard links, external alternates, and wrong metadata types
+  ---
+  duration_ms: 107.922044
+  type: 'test'
+  ...
+# Subtest: utility cleanup preserves original failure and uses verified immutable container ID, never a foreign name
+ok 46 - utility cleanup preserves original failure and uses verified immutable container ID, never a foreign name
+  ---
+  duration_ms: 1.852899
+  type: 'test'
+  ...
+# Subtest: resource preflight never interprets plain transport errors as native absence or a name as ownership
+ok 47 - resource preflight never interprets plain transport errors as native absence or a name as ownership
+  ---
+  duration_ms: 1.756945
+  type: 'test'
+  ...
+# Subtest: utility staging detects altered archive bytes before invoking caller command and removes private staging after failure
+ok 48 - utility staging detects altered archive bytes before invoking caller command and removes private staging after failure
+  ---
+  duration_ms: 2398.551062
+  type: 'test'
+  ...
+# Subtest: native pull handles cached completion, Docker Hub aliases, failed Update diagnostics and configuration-digest rejection without retry
+ok 49 - native pull handles cached completion, Docker Hub aliases, failed Update diagnostics and configuration-digest rejection without retry
+  ---
+  duration_ms: 3.339265
+  type: 'test'
+  ...
+# Subtest: Git metadata rejects real Git inline worktree and BOM-prefixed include syntax before Git is run
+ok 50 - Git metadata rejects real Git inline worktree and BOM-prefixed include syntax before Git is run
+  ---
+  duration_ms: 219.667534
+  type: 'test'
+  ...
+# Subtest: GitHub body transport and cancellation failures never expose arbitrary errors or discard HTTP status
+ok 51 - GitHub body transport and cancellation failures never expose arbitrary errors or discard HTTP status
+  ---
+  duration_ms: 20.189473
+  type: 'test'
+  ...
+# Subtest: Compose minimum version does not coerce malformed input or call host tools
+ok 52 - Compose minimum version does not coerce malformed input or call host tools
+  ---
+  duration_ms: 0.401967
+  type: 'test'
+  ...
+# Subtest: native pull rejects conflicting server IDs before requesting mutation
+ok 53 - native pull rejects conflicting server IDs before requesting mutation
+  ---
+  duration_ms: 2.05229
+  type: 'test'
+  ...
+# Subtest: utility staging detects aggregate archive size against an inherited file limit before Docker run
+ok 54 - utility staging detects aggregate archive size against an inherited file limit before Docker run
+  ---
+  duration_ms: 84.810035
+  type: 'test'
+  ...
+# Subtest: guarded variable creation requires structured identity-specific native absence, not a matching transport exception
+ok 55 - guarded variable creation requires structured identity-specific native absence, not a matching transport exception
+  ---
+  duration_ms: 4.001595
+  type: 'test'
+  ...
+# Subtest: remote atomic file write bounds excess transport bytes before disk publication and cleans owned temporary data
+ok 56 - remote atomic file write bounds excess transport bytes before disk publication and cleans owned temporary data
+  ---
+  duration_ms: 37.76648
+  type: 'test'
+  ...
+# Subtest: utility staging rejects non-string image and non-UTF-8 argv before contacting the runner
+ok 57 - utility staging rejects non-string image and non-UTF-8 argv before contacting the runner
+  ---
+  duration_ms: 1.15161
+  type: 'test'
+  ...
+# Subtest: verified pull requires a data-only exact deployment identity before any native or Docker call
+ok 58 - verified pull requires a data-only exact deployment identity before any native or Docker call
+  ---
+  duration_ms: 1.095265
+  type: 'test'
+  ...
+# Subtest: network declarations fail before inspection for sparse arrays and non-data or inherited expectations
+ok 59 - network declarations fail before inspection for sparse arrays and non-data or inherited expectations
+  ---
+  duration_ms: 2.139964
+  type: 'test'
+  ...
+# Subtest: network inspection uses the original validated request even if the caller mutates declarations during I/O
+ok 60 - network inspection uses the original validated request even if the caller mutates declarations during I/O
+  ---
+  duration_ms: 2.635772
+  type: 'test'
+  ...
+# Subtest: verified pull rejects non-data daemon evidence and coerced image or server declarations before native calls
+ok 61 - verified pull rejects non-data daemon evidence and coerced image or server declarations before native calls
+  ---
+  duration_ms: 0.661089
+  type: 'test'
+  ...
+# Subtest: verified native pull requires a real ObjectId Update and retains the initially verified daemon identity
+ok 62 - verified native pull requires a real ObjectId Update and retains the initially verified daemon identity
+  ---
+  duration_ms: 3.364183
+  type: 'test'
+  ...
+# Subtest: guarded variable writes share one deadline across ownership read and mutation wait
+ok 63 - guarded variable writes share one deadline across ownership read and mutation wait
+  ---
+  duration_ms: 151.886499
+  type: 'test'
+  ...
+# Subtest: resource preflight preserves original ownership requirements and all selected targets during native I/O
+ok 64 - resource preflight preserves original ownership requirements and all selected targets during native I/O
+  ---
+  duration_ms: 3.278733
+  type: 'test'
+  ...
+# Subtest: resource preflight rejects sparse and accessor-backed declarations without executing getters
+ok 65 - resource preflight rejects sparse and accessor-backed declarations without executing getters
+  ---
+  duration_ms: 1.121384
+  type: 'test'
+  ...
+# Subtest: exact GitHub file reads keep the original authentication, transport and response budget
+ok 66 - exact GitHub file reads keep the original authentication, transport and response budget
+  ---
+  duration_ms: 26.41239
+  type: 'test'
+  ...
+# Subtest: remote atomic writing retains the initially authorized owners through asynchronous hashing
+ok 67 - remote atomic writing retains the initially authorized owners through asynchronous hashing
+  ---
+  duration_ms: 1.405082
+  type: 'test'
+  ...
+# Subtest: form keeps original required fields, choices, validators and confirmation through asynchronous prompts
+ok 68 - form keeps original required fields, choices, validators and confirmation through asynchronous prompts
+  ---
+  duration_ms: 3.301738
+  type: 'test'
+  ...
+# Subtest: form snapshot rejects getter-backed schema arrays before invoking a prompt or accessor
+ok 69 - form snapshot rejects getter-backed schema arrays before invoking a prompt or accessor
+  ---
+  duration_ms: 0.5233
+  type: 'test'
+  ...
+# Subtest: protected checkout keeps the initial trusted owners across asynchronous ancestry checks
+ok 70 - protected checkout keeps the initial trusted owners across asynchronous ancestry checks
+  ---
+  duration_ms: 0.302948
+  type: 'test'
+  ...
+# Subtest: Git metadata preflight retains the original authorized owner list during enumeration
+ok 71 - Git metadata preflight retains the original authorized owner list during enumeration
+  ---
+  duration_ms: 1.049586
+  type: 'test'
+  ...
+# Subtest: terminal command and form failures report unconfirmed cleanup without leaking transport errors
+ok 72 - terminal command and form failures report unconfirmed cleanup without leaking transport errors
+  ---
+  duration_ms: 3.754603
+  type: 'test'
+  ...
+# Subtest: terminal output bounds cannot be raised during the native operation
+ok 73 - terminal output bounds cannot be raised during the native operation
+  ---
+  duration_ms: 0.355297
+  type: 'test'
+  ...
+# Subtest: missing-tool diagnostics compare against the originally requested tools
+ok 74 - missing-tool diagnostics compare against the originally requested tools
+  ---
+  duration_ms: 0.330589
+  type: 'test'
+  ...
+# Subtest: terminal form request errors are sanitized even when cleanup succeeds
+ok 75 - terminal form request errors are sanitized even when cleanup succeeds
+  ---
+  duration_ms: 0.686907
+  type: 'test'
+  ...
+# Subtest: raw terminal command retains the original explicitly supplied redaction values
+ok 76 - raw terminal command retains the original explicitly supplied redaction values
+  ---
+  duration_ms: 0.590002
+  type: 'test'
+  ...
+# Subtest: utility staging refuses successful Docker status without exact unique in-container completion evidence
+ok 77 - utility staging refuses successful Docker status without exact unique in-container completion evidence
+  ---
+  duration_ms: 4.933394
+  type: 'test'
+  ...
+# Subtest: real utility extractor preserves exact stdout and applies an independent in-container command watchdog
+ok 78 - real utility extractor preserves exact stdout and applies an independent in-container command watchdog
+  ---
+  duration_ms: 12651.492495
+  type: 'test'
+  ...
+# Subtest: native pull diagnostics use failed stage stdout when stderr is empty and redact secrets
+ok 79 - native pull diagnostics use failed stage stdout when stderr is empty and redact secrets
+  ---
+  duration_ms: 3.269199
+  type: 'test'
+  ...
+# Subtest: staging preflight identifies all missing host prerequisites without archive or Docker cleanup
+ok 80 - staging preflight identifies all missing host prerequisites without archive or Docker cleanup
+  ---
+  duration_ms: 16.53919
+  type: 'test'
+  ...
+# Subtest: malformed or unrelated prerequisite diagnostics cannot skip owned cleanup
+ok 81 - malformed or unrelated prerequisite diagnostics cannot skip owned cleanup
+  ---
+  duration_ms: 2.618737
+  type: 'test'
+  ...
+# Subtest: staged failure confirms removal only using a fresh exact immutable-ID query and one cleanup budget
+ok 82 - staged failure confirms removal only using a fresh exact immutable-ID query and one cleanup budget
+  ---
+  duration_ms: 2.328789
+  type: 'test'
+  ...
+# Subtest: yaml authoritative source: form values, exact JSON projection, deterministic native output
+ok 83 - yaml authoritative source: form values, exact JSON projection, deterministic native output
+  ---
+  duration_ms: 9255.260089
+  type: 'test'
+  ...
+# Subtest: toml authoritative source: form values, exact JSON projection, deterministic native output
+ok 84 - toml authoritative source: form values, exact JSON projection, deterministic native output
+  ---
+  duration_ms: 7237.710179
+  type: 'test'
+  ...
+# Subtest: multi-file native resource validation detects duplicates, missing references, and invalid TOML
+ok 85 - multi-file native resource validation detects duplicates, missing references, and invalid TOML
+  ---
+  duration_ms: 5343.129789
+  type: 'test'
+  ...
+# Subtest: explicit generator output validation stops invalid resource output before any file write
+ok 86 - explicit generator output validation stops invalid resource output before any file write
+  ---
+  duration_ms: 710.762312
+  type: 'test'
+  ...
+# Subtest: approved shell script executes the exact committed blob and passes literal arguments
+ok 87 - approved shell script executes the exact committed blob and passes literal arguments
+  ---
+  duration_ms: 38.298066
+  type: 'test'
+  ...
+# Subtest: real host metadata adapter distinguishes regular files and symbolic links
+ok 88 - real host metadata adapter distinguishes regular files and symbolic links
+  ---
+  duration_ms: 2087.956979
+  type: 'test'
+  ...
+# Subtest: real loopback TCP probes distinguish a listening port, bind conflict and released port
+ok 89 - real loopback TCP probes distinguish a listening port, bind conflict and released port
+  ---
+  duration_ms: 1966.165233
+  type: 'test'
+  ...
+# Subtest: readiness retries false only, propagates errors, and obeys cancellation
+ok 90 - readiness retries false only, propagates errors, and obeys cancellation
+  ---
+  duration_ms: 32.359987
+  type: 'test'
+  ...
+# Subtest: selected Docker network CIDRs validate real Python CIDR syntax and native identity
+ok 91 - selected Docker network CIDRs validate real Python CIDR syntax and native identity
+  ---
+  duration_ms: 1390.156837
+  type: 'test'
+  ...
+# Subtest: utility mount CSV quote injection is refused
+ok 92 - utility mount CSV quote injection is refused
+  ---
+  duration_ms: 0.841772
+  type: 'test'
+  ...
+# Subtest: reusable terminal testkit checks command identity, completion and cleanup failure
+ok 93 - reusable terminal testkit checks command identity, completion and cleanup failure
+  ---
+  duration_ms: 3.702655
+  type: 'test'
+  ...
+# Subtest: generated resource identities and tags are validated before rendering
+ok 94 - generated resource identities and tags are validated before rendering
+  ---
+  duration_ms: 0.470911
+  type: 'test'
+  ...
+# Subtest: utility execution accepts only explicit read-only mounts; no container starts for unsafe mount
+ok 95 - utility execution accepts only explicit read-only mounts; no container starts for unsafe mount
+  ---
+  duration_ms: 0.425413
+  type: 'test'
+  ...
+# Subtest: approved Git reads reject lossy UTF-8 transport and binary shell input
+ok 96 - approved Git reads reject lossy UTF-8 transport and binary shell input
+  ---
+  duration_ms: 57.647173
+  type: 'test'
+  ...
+# Subtest: terminal runner executes literal argv and stdin with real POSIX transport, preserving separate UTF-8 streams and exit status
+ok 97 - terminal runner executes literal argv and stdin with real POSIX transport, preserving separate UTF-8 streams and exit status
+  ---
+  duration_ms: 46.238013
+  type: 'test'
+  ...
+# Subtest: native terminal runner composes with the existing configuration and host helpers
+ok 98 - native terminal runner composes with the existing configuration and host helpers
+  ---
+  duration_ms: 680.03141
+  type: 'test'
+  ...
+# Subtest: terminal runner rejects invalid or oversized input before opening a terminal
+ok 99 - terminal runner rejects invalid or oversized input before opening a terminal
+  ---
+  duration_ms: 5.748126
+  type: 'test'
+  ...
+# Subtest: terminal runner rejects missing, duplicate, corrupt and oversized frames; cleans owned terminal
+ok 100 - terminal runner rejects missing, duplicate, corrupt and oversized frames; cleans owned terminal
+  ---
+  duration_ms: 86.720634
+  type: 'test'
+  ...
+# Subtest: terminal runner rejects invalid UTF-8 rather than silently replacing bytes
+ok 101 - terminal runner rejects invalid UTF-8 rather than silently replacing bytes
+  ---
+  duration_ms: 17.182704
+  type: 'test'
+  ...
+# Subtest: optional generated form binding is only the existing schema, not configuration values or runtime metadata
+ok 102 - optional generated form binding is only the existing schema, not configuration values or runtime metadata
+  ---
+  duration_ms: 10.599385
+  type: 'test'
+  ...
+# Subtest: placeholder checks are explicit and shared by interactive and noninteractive validation
+ok 103 - placeholder checks are explicit and shared by interactive and noninteractive validation
+  ---
+  duration_ms: 0.567428
+  type: 'test'
+  ...
+# Subtest: variable identity validation applies even without a generated resource file
+ok 104 - variable identity validation applies even without a generated resource file
+  ---
+  duration_ms: 0.670313
+  type: 'test'
+  ...
+# Subtest: native fixture uses one source-controlled configuration and emits an exact projected variable and two separately callable Actions
+ok 105 - native fixture uses one source-controlled configuration and emits an exact projected variable and two separately callable Actions
+  ---
+  duration_ms: 3747.528445
+  type: 'test'
+  ...
+# Subtest: strict tag resolution handles native names, IDs, ObjectId shapes and ambiguous catalogs
+ok 106 - strict tag resolution handles native names, IDs, ObjectId shapes and ambiguous catalogs
+  ---
+  duration_ms: 4.218739
+  type: 'test'
+  ...
+# Subtest: provider selection uses only an exact caller-supplied account without fallback
+ok 107 - provider selection uses only an exact caller-supplied account without fallback
+  ---
+  duration_ms: 0.375107
+  type: 'test'
+  ...
+# Subtest: invalid optional manifest declarations fail before reads or bundling
+ok 108 - invalid optional manifest declarations fail before reads or bundling
+  ---
+  duration_ms: 2.121386
+  type: 'test'
+  ...
+# Subtest: JSON configuration edit refuses unknown existing fields like the other formats
+ok 109 - JSON configuration edit refuses unknown existing fields like the other formats
+  ---
+  duration_ms: 0.724815
+  type: 'test'
+  ...
+# Subtest: form confirmation requires boolean true and cancellation remains an error
+ok 110 - form confirmation requires boolean true and cancellation remains an error
+  ---
+  duration_ms: 1.576662
+  type: 'test'
+  ...
+# Subtest: UTF-8 BOM is preserved through raw file and base64 text transports
+ok 111 - UTF-8 BOM is preserved through raw file and base64 text transports
+  ---
+  duration_ms: 9.335583
+  type: 'test'
+  ...
+# Subtest: native resource validation rejects control characters in tags
+ok 112 - native resource validation rejects control characters in tags
+  ---
+  duration_ms: 0.579866
+  type: 'test'
+  ...
+# Subtest: multiline native templates require structural TOML validation for scalar substitution
+ok 113 - multiline native templates require structural TOML validation for scalar substitution
+  ---
+  duration_ms: 2645.410388
+  type: 'test'
+  ...
+# Subtest: cancellation before a queued operation starts prevents the operation from running
+ok 114 - cancellation before a queued operation starts prevents the operation from running
+  ---
+  duration_ms: 0.821952
+  type: 'test'
+  ...
+# Subtest: scalar projection never invokes mapping getters or silently drops non-data properties
+ok 115 - scalar projection never invokes mapping getters or silently drops non-data properties
+  ---
+  duration_ms: 1.043046
+  type: 'test'
+  ...
+# Subtest: artifact replacement requires literal true and invalid options never change files
+ok 116 - artifact replacement requires literal true and invalid options never change files
+  ---
+  duration_ms: 10.807872
+  type: 'test'
+  ...
+# Subtest: cancellation releases long polling interval timers rather than retaining the process
+ok 117 - cancellation releases long polling interval timers rather than retaining the process
+  ---
+  duration_ms: 92.495253
+  type: 'test'
+  ...
+# Subtest: host runners reject nontext standard input before starting commands
+ok 118 - host runners reject nontext standard input before starting commands
+  ---
+  duration_ms: 0.617262
+  type: 'test'
+  ...
+# Subtest: protected path check rejects impossible mode values and unsafe owner identifiers
+ok 119 - protected path check rejects impossible mode values and unsafe owner identifiers
+  ---
+  duration_ms: 0.479375
+  type: 'test'
+  ...
+# Subtest: TOML configuration and resource generation emit valid large finite numeric scalars
+ok 120 - TOML configuration and resource generation emit valid large finite numeric scalars
+  ---
+  duration_ms: 8404.663451
+  type: 'test'
+  ...
+# Subtest: schema validation rejects accessor-backed, sparse and extended declaration arrays without executing getters
+ok 121 - schema validation rejects accessor-backed, sparse and extended declaration arrays without executing getters
+  ---
+  duration_ms: 2.114735
+  type: 'test'
+  ...
+# Subtest: manifest arrays reject non-data declarations before any reads or bundling
+ok 122 - manifest arrays reject non-data declarations before any reads or bundling
+  ---
+  duration_ms: 1.185932
+  type: 'test'
+  ...
+# Subtest: generated form binding is validated independently of the native resource validator
+ok 123 - generated form binding is validated independently of the native resource validator
+  ---
+  duration_ms: 1.579106
+  type: 'test'
+  ...
+# Subtest: invalid utility stdin or executable never invokes Docker, even for cleanup
+ok 124 - invalid utility stdin or executable never invokes Docker, even for cleanup
+  ---
+  duration_ms: 0.490741
+  type: 'test'
+  ...
+# Subtest: local runner keeps the output budget selected at creation even if options are mutated
+ok 125 - local runner keeps the output budget selected at creation even if options are mutated
+  ---
+  duration_ms: 10.658551
+  type: 'test'
+  ...
+# Subtest: native mock distinguishes arrays with different lengths even when both have no enumerable entries
+ok 126 - native mock distinguishes arrays with different lengths even when both have no enumerable entries
+  ---
+  duration_ms: 0.405343
+  type: 'test'
+  ...
+# Subtest: raw terminal commands reject PTY control characters before native calls
+ok 127 - raw terminal commands reject PTY control characters before native calls
+  ---
+  duration_ms: 0.4965
+  type: 'test'
+  ...
+# Subtest: terminal commands report rejected execution and cleanup without returning partial success
+ok 128 - terminal commands report rejected execution and cleanup without returning partial success
+  ---
+  duration_ms: 2.365284
+  type: 'test'
+  ...
+# Subtest: terminal forms reject malformed, duplicate, oversized and non-text responses and attempt owned cleanup
+ok 129 - terminal forms reject malformed, duplicate, oversized and non-text responses and attempt owned cleanup
+  ---
+  duration_ms: 4.999254
+  type: 'test'
+  ...
+# Subtest: owned variable creation requires confirmed absence; update requires exact existing ownership
+ok 130 - owned variable creation requires confirmed absence; update requires exact existing ownership
+  ---
+  duration_ms: 2.842074
+  type: 'test'
+  ...
+# Subtest: foreign, unmarked, secret, malformed and wrong-name variables never reach a write
+ok 131 - foreign, unmarked, secret, malformed and wrong-name variables never reach a write
+  ---
+  duration_ms: 2.186404
+  type: 'test'
+  ...
+# Subtest: ownership preflight returns only state; invalid owners and transport failures fail closed
+ok 132 - ownership preflight returns only state; invalid owners and transport failures fail closed
+  ---
+  duration_ms: 1.076577
+  type: 'test'
+  ...
+# Subtest: native write response must preserve ownership; uncertain or rejected writes are never retried
+ok 133 - native write response must preserve ownership; uncertain or rejected writes are never retried
+  ---
+  duration_ms: 0.648079
+  type: 'test'
+  ...
+# Subtest: explicit description in manifest is native metadata only and leaves JSON and legacy rendering unchanged
+ok 134 - explicit description in manifest is native metadata only and leaves JSON and legacy rendering unchanged
+  ---
+  duration_ms: 759.376364
+  type: 'test'
+  ...
+# Subtest: native resource validation recognizes singular and plural aliases without missing collisions
+ok 135 - native resource validation recognizes singular and plural aliases without missing collisions
+  ---
+  duration_ms: 1.414478
+  type: 'test'
+  ...
+# Subtest: direct resource validation and rendering reject accessor-backed arrays without executing getters
+ok 136 - direct resource validation and rendering reject accessor-backed arrays without executing getters
+  ---
+  duration_ms: 1.039621
+  type: 'test'
+  ...
+# Subtest: strict JSON rejects duplicate decoded keys, overflow, and deep nesting; accepts ordinary JSON
+ok 137 - strict JSON rejects duplicate decoded keys, overflow, and deep nesting; accepts ordinary JSON
+  ---
+  duration_ms: 2.043878
+  type: 'test'
+  ...
+# Subtest: manifest and formatting reject ambiguous source-controlled JSON
+ok 138 - manifest and formatting reject ambiguous source-controlled JSON
+  ---
+  duration_ms: 1.557884
+  type: 'test'
+  ...
+# Subtest: ordinary JSON variable uses caller validation; never accepts duplicate fields
+ok 139 - ordinary JSON variable uses caller validation; never accepts duplicate fields
+  ---
+  duration_ms: 0.97969
+  type: 'test'
+  ...
+# Subtest: structured TOML parser runs real Python, rejects duplicate and non-JSON values
+ok 140 - structured TOML parser runs real Python, rejects duplicate and non-JSON values
+  ---
+  duration_ms: 2688.140119
+  type: 'test'
+  ...
+# Subtest: structured YAML parser runs real PyYAML with strict data-only keys and no aliases
+ok 141 - structured YAML parser runs real PyYAML with strict data-only keys and no aliases
+  ---
+  duration_ms: 4784.574107
+  type: 'test'
+  ...
+# Subtest: exact resource identities and caller-selected native resource references
+ok 142 - exact resource identities and caller-selected native resource references
+  ---
+  duration_ms: 3.392737
+  type: 'test'
+  ...
+# Subtest: trusted checkout uses real Git and rejects wrong SHA, remote, dirty/untracked content and protected-path failures
+ok 143 - trusted checkout uses real Git and rejects wrong SHA, remote, dirty/untracked content and protected-path failures
+  ---
+  duration_ms: 67.343473
+  type: 'test'
+  ...
+# Subtest: GitHub exact open pull request search and explicit create/update use scoped requests
+ok 144 - GitHub exact open pull request search and explicit create/update use scoped requests
+  ---
+  duration_ms: 22.498968
+  type: 'test'
+  ...
+# Subtest: GitHub rejects denied access, fork, ambiguity, oversized responses and unrelated update before mutation
+ok 145 - GitHub rejects denied access, fork, ambiguity, oversized responses and unrelated update before mutation
+  ---
+  duration_ms: 12.873133
+  type: 'test'
+  ...
+# Subtest: host tools, scoped flock contention, and CIDR overlap execute real local tools
+ok 146 - host tools, scoped flock contention, and CIDR overlap execute real local tools
+  ---
+  duration_ms: 3000.542463
+  type: 'test'
+  ...
+# Subtest: Docker native context, exact digest and Compose validation commands; fail on mismatch
+ok 147 - Docker native context, exact digest and Compose validation commands; fail on mismatch
+  ---
+  duration_ms: 16.797818
+  type: 'test'
+  ...
+# Subtest: mount and POSIX ACL check use strict native data; extended ACL rejected
+ok 148 - mount and POSIX ACL check use strict native data; extended ACL rejected
+  ---
+  duration_ms: 0.64248
+  type: 'test'
+  ...
+# Subtest: native terminal form executes real POSIX question script, reuses a single terminal and returns values without saving
+ok 149 - native terminal form executes real POSIX question script, reuses a single terminal and returns values without saving
+  ---
+  duration_ms: 20.629904
+  type: 'test'
+  ...
+# Subtest: terminal cancellation and missing completion are not treated as accepted configuration
+ok 150 - terminal cancellation and missing completion are not treated as accepted configuration
+  ---
+  duration_ms: 7.260842
+  type: 'test'
+  ...
+# Subtest: optional testkit prompt fixtures share the form contract
+ok 151 - optional testkit prompt fixtures share the form contract
+  ---
+  duration_ms: 0.485353
+  type: 'test'
+  ...
+# Subtest: minimal scaffold generates only the declared manifest and outputs from the existing config
+ok 152 - minimal scaffold generates only the declared manifest and outputs from the existing config
+  ---
+  duration_ms: 1.049266
+  type: 'test'
+  ...
+# Subtest: trusted build reader rejects symlinks, traversal, oversized and invalid UTF-8 input
+ok 153 - trusted build reader rejects symlinks, traversal, oversized and invalid UTF-8 input
+  ---
+  duration_ms: 7.860608
+  type: 'test'
+  ...
+# Subtest: utility invocation uses immutable image and cleans only confirmed owned failed containers
+ok 154 - utility invocation uses immutable image and cleans only confirmed owned failed containers
+  ---
+  duration_ms: 1.116207
+  type: 'test'
+  ...
+# Subtest: schema: typed env, defaults, conditional fields, choices and validation
+ok 155 - schema: typed env, defaults, conditional fields, choices and validation
+  ---
+  duration_ms: 2.952291
+  type: 'test'
+  ...
+# Subtest: interactive form shares noninteractive validation; retries, confirmation and cancellation
+ok 156 - interactive form shares noninteractive validation; retries, confirmation and cancellation
+  ---
+  duration_ms: 7.697867
+  type: 'test'
+  ...
+# Subtest: manifest: exact application projection, resource generation from same file, deterministic no writes
+ok 157 - manifest: exact application projection, resource generation from same file, deterministic no writes
+  ---
+  duration_ms: 2375.220252
+  type: 'test'
+  ...
+# Subtest: native TOML serializes source and hostile-looking data literally
+ok 158 - native TOML serializes source and hostile-looking data literally
+  ---
+  duration_ms: 1560.246375
+  type: 'test'
+  ...
+# Subtest: bundling rejects warnings, external imports and multiple outputs
+ok 159 - bundling rejects warnings, external imports and multiple outputs
+  ---
+  duration_ms: 1.136547
+  type: 'test'
+  ...
+# Subtest: host path and utility arguments fail closed on unsafe input
+ok 160 - host path and utility arguments fail closed on unsafe input
+  ---
+  duration_ms: 1.260034
+  type: 'test'
+  ...
+# Subtest: Compose fallback and Docker inspection use exact argv
+ok 161 - Compose fallback and Docker inspection use exact argv
+  ---
+  duration_ms: 2.243961
+  type: 'test'
+  ...
+# Subtest: read exact committed Git file, not dirty checkout or symlink
+ok 162 - read exact committed Git file, not dirty checkout or symlink
+  ---
+  duration_ms: 60.584279
+  type: 'test'
+  ...
+# Subtest: explicit artifact writes: no overwrite by default, no traversal or symlink
+ok 163 - explicit artifact writes: no overwrite by default, no traversal or symlink
+  ---
+  duration_ms: 7.819836
+  type: 'test'
+  ...
+# Subtest: terminal command requires confirmed exit, bounded output and cleanup
+ok 164 - terminal command requires confirmed exit, bounded output and cleanup
+  ---
+  duration_ms: 1.999171
+  type: 'test'
+  ...
+# Subtest: nested explicit projections retain exact declared shape and reject unsafe leaves
+ok 165 - nested explicit projections retain exact declared shape and reject unsafe leaves
+  ---
+  duration_ms: 0.862924
+  type: 'test'
+  ...
+# Subtest: local runner preserves literal argv, limits output and bounds wait
+ok 166 - local runner preserves literal argv, limits output and bounds wait
+  ---
+  duration_ms: 41.871001
+  type: 'test'
+  ...
+# Subtest: plain terminal questions and explicit proposed file formatting use the shared schema
+ok 167 - plain terminal questions and explicit proposed file formatting use the shared schema
+  ---
+  duration_ms: 1.443432
+  type: 'test'
+  ...
+1..167
+# tests 167
+# suites 0
+# pass 167
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 82738.193862

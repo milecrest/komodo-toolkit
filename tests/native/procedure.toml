@@ -1,0 +1,9 @@
+# Manual disposable-integration fixture; no automatic schedules or deployment.
+[[procedure]]
+name = "toolkit-native-fixture-procedure"
+[procedure.config]
+schedule_enabled = false
+webhook_enabled = false
+[[procedure.config.stage]]
+name = "Read-only generated Action"
+executions = [{ execution.type = "RunAction", execution.params.action = "toolkit-native-fixture-action" }]

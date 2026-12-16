@@ -1,0 +1,40 @@
+TAP version 13
+# Subtest: structured polling verifies completed success and failure, and preserves historical throw
+ok 1 - structured polling verifies completed success and failure, and preserves historical throw
+  ---
+  duration_ms: 7.620916
+  type: 'test'
+  ...
+# Subtest: structured polling does not certify unknown completion or leak invalid response logs
+ok 2 - structured polling does not certify unknown completion or leak invalid response logs
+  ---
+  duration_ms: 26.71782
+  type: 'test'
+  ...
+# Subtest: filesystem-aware ACL evidence validates caller policy and strict output
+ok 3 - filesystem-aware ACL evidence validates caller policy and strict output
+  ---
+  duration_ms: 0.956959
+  type: 'test'
+  ...
+# Subtest: real shell ACL preflight with synthetic filesystem/tool evidence checks path and rejects unsafe ACLs
+ok 4 - real shell ACL preflight with synthetic filesystem/tool evidence checks path and rejects unsafe ACLs
+  ---
+  duration_ms: 173.437415
+  type: 'test'
+  ...
+# Subtest: synthetic ZFS evidence requires known ACL type and fails closed on NFSv4 or failed queries
+ok 5 - synthetic ZFS evidence requires known ACL type and fails closed on NFSv4 or failed queries
+  ---
+  duration_ms: 166.399636
+  type: 'test'
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 5
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 436.295452

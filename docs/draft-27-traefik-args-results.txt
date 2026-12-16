@@ -1,0 +1,17 @@
+FAIL: verify defaults to local (rc=1 out=[23:21:43] run-komodo-op: starting verify ERROR: Missing site config: /tmp/kt27/traefik-git-fixture.RypjkL/config/site.env args=missing)
+FAIL: verify local (rc=1 out=[23:21:43] run-komodo-op: starting verify ERROR: Missing site config: /tmp/kt27/traefik-git-fixture.RypjkL/config/site.env args=missing)
+FAIL: verify remote (rc=1 out=[23:21:43] run-komodo-op: starting verify ERROR: Missing site config: /tmp/kt27/traefik-git-fixture.RypjkL/config/site.env args=missing)
+PASS: verify invalid rejected
+PASS: verify local remote rejected
+PASS: verify --password-file rejected
+PASS: enable-remote rejects scope
+PASS: validate-host rejects remote
+FAIL: remote-state local-only (rc=1 out=[23:21:43] run-komodo-op: starting remote-state ERROR: Missing site config: /tmp/kt27/traefik-git-fixture.RypjkL/config/site.env)
+FAIL: remote-state unauthorized running (rc=1 out=[23:21:43] run-komodo-op: starting remote-state ERROR: Missing site config: /tmp/kt27/traefik-git-fixture.RypjkL/config/site.env)
+FAIL: remote-state authorized operational (rc=1 out=[23:21:43] run-komodo-op: starting remote-state ERROR: Missing site config: /tmp/kt27/traefik-git-fixture.RypjkL/config/site.env)
+FAIL: remote-state authorized stopped (rc=1 out=[23:21:43] run-komodo-op: starting remote-state ERROR: Missing site config: /tmp/kt27/traefik-git-fixture.RypjkL/config/site.env)
+FAIL: remote-state intentional disable (rc=1 out=[23:21:43] run-komodo-op: starting remote-state ERROR: Missing site config: /tmp/kt27/traefik-git-fixture.RypjkL/config/site.env)
+FAIL: remote-state missing operational record (rc=1 out=[23:21:43] run-komodo-op: starting remote-state ERROR: Missing site config: /tmp/kt27/traefik-git-fixture.RypjkL/config/site.env)
+FAIL: remote-state re-enable (rc=1 out=[23:21:43] run-komodo-op: starting remote-state ERROR: Missing site config: /tmp/kt27/traefik-git-fixture.RypjkL/config/site.env)
+FAIL: remote-state docker inspect failure (rc=1 out=[23:21:43] run-komodo-op: starting remote-state ERROR: Missing site config: /tmp/kt27/traefik-git-fixture.RypjkL/config/site.env)
+run-komodo-op argument tests FAILED

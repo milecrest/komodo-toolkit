@@ -1,0 +1,4 @@
+Actual read-only runner-management consumer host-command unittest discovery with HOME=/root: 14 passed, exit 0.
+Actual consumer Git remote identity and scheme-less credential diagnostic functions: clean and rewritten remote, standalone and labelled sanitization passed. Isolated synthetic inputs; no network or consumer edits.
+53 consumer source files compared with supplied archive: zero mismatches.
+902 native Komodo source files compared with supplied archive: zero mismatches.

@@ -1,0 +1,4 @@
+
+> komodo-toolkit-development@0.1.0-draft.27 lint
+> tsc -p packages/core --noEmit --noUnusedLocals --noUnusedParameters --noFallthroughCasesInSwitch && tsc -p packages/testkit --noEmit --noUnusedLocals --noUnusedParameters --noFallthroughCasesInSwitch && find packages/core/src packages/testkit/src tests -type f \( -name "*.js" -o -name "*.mjs" \) -exec sh -c 'for f do node --check "$f" || exit 1; done' sh {} +
+

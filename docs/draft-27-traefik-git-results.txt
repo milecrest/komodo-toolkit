@@ -1,0 +1,5 @@
+Actual supplied Traefik assert_approved_revision, isolated synthetic checkout; no consumer modifications.
+Clean approved main passed.
+Ordinary tracked modification rejected.
+Reproduced current consumer acceptance of hidden modification (assume-unchanged).
+Reproduced current consumer acceptance of hidden modification (skip-worktree).
