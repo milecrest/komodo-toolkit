@@ -1,3 +1,4 @@
+import {gitFixtureRunner} from './git-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -70,7 +71,10 @@ test('fresh network evidence validates reuse, overlaps, exact exclusions and inc
  for(const bad of [netFixture({bad:true}),netFixture({empty:true}),netFixture({changed:true}),netFixture({wrongDaemon:true})])await assert.rejects(k.findDockerNetworkConflicts(bad.runner,{...opts,proposed}));await assert.rejects(k.findDockerNetworkConflicts(f.runner,{...opts,proposed,exclude:[{id:idA,expect:{internal:true}}]}));
 });
 test('Git metadata preflight is filesystem-only and rejects links, permissions, external references and unverifiable ACLs',async()=>{
+ const run=gitFixtureRunner;
  const dir=await mkdtemp(join(homedir(),'toolkit-git-'));try{await k.command(run,'git',['init','--quiet',dir],10000);const calls=[];const tracked=(exe,args,options)=>{calls.push(exe);return run(exe,args,options);};const opts={checkout:dir,owners,trustedAcl:true,maxEntries:1000,timeoutMs:10000};await k.validateGitMetadata(tracked,opts);assert.ok(!calls.includes('git'));
+ const overridden=(exe,args,options)=>run('env',['GIT_PAGER=cat',exe,...args],options);
+ await assert.rejects(k.validateGitMetadata(overridden,opts),/Host command failed/);
  const config=join(dir,'.git','config');const original=await readFile(config,'utf8');await writeFile(config,original+'\n[include]\n path = /outside\n');await assert.rejects(k.validateGitMetadata(tracked,opts));await writeFile(config,original);await symlink(config,join(dir,'.git','unsafe'));await assert.rejects(k.validateGitMetadata(tracked,opts));await rm(join(dir,'.git','unsafe'));await chmod(config,0o666);await assert.rejects(k.validateGitMetadata(tracked,opts));await chmod(config,0o644);
  await assert.rejects(k.validateGitMetadata(tracked,{...opts,maxEntries:1}));await assert.rejects(k.validateGitMetadata(tracked,{...opts,trustedAcl:false}));assert.ok(!calls.includes('git'));
  }finally{await rm(dir,{recursive:true,force:true});}

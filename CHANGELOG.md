@@ -1,5 +1,11 @@
 # Changelog
 
+## Development draft 32 — verification and utility image
+
+- Add end-of-log and GitHub job summaries for test failures and native image checks.
+- Isolate Git fixtures from inherited environment overrides and verify rejection of an explicit override. Core and testkit packages are unchanged.
+- Pin apache2-utils to 2.4.72-r0 for utility image 0.1.0-draft.2.
+
 ## 0.1.0-draft.31 — approved ACL verification and structured Update outcomes
 
 - Add opt-in read-only `verifyProtectedPathAcl` with explicit filesystem allowlist, owner policy and conservative ZFS/POSIX evidence checks. No dataset or ACL mutation.

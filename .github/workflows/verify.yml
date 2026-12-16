@@ -91,7 +91,4 @@ jobs:
         with:
           persist-credentials: false
       - name: Build and test candidate image on native architecture
-        run: |
-          docker build --platform linux/${{ matrix.arch }} --build-arg IMAGE_VERSION="$(cat images/infra-utility/VERSION)" --tag toolkit-utility:ci images/infra-utility
-          test "$(docker image inspect --format '{{.Architecture}}' toolkit-utility:ci)" = "${{ matrix.arch }}"
-          docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 --pids-limit 64 --memory 256m --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777 --tmpfs /work:rw,noexec,nosuid,nodev,size=64m,mode=1777 --entrypoint sh toolkit-utility:ci -s < images/infra-utility/selftest.sh
+        run: bash tests/verify-image.sh "${{ matrix.arch }}"

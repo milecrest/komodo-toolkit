@@ -1,6 +1,6 @@
 {
   "name": "komodo-toolkit-development",
-  "version": "0.1.0-draft.31",
+  "version": "0.1.0-draft.32",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -9,7 +9,7 @@
   ],
   "scripts": {
     "build": "tsc -p packages/core && tsc -p packages/testkit",
-    "test": "npm run build && node --test --test-concurrency=1 tests/*.test.mjs",
+    "test": "npm run build && node --test --test-reporter=./tests/summary.mjs --test-concurrency=1 tests/*.test.mjs",
     "lint": "tsc -p packages/core --noEmit --noUnusedLocals --noUnusedParameters --noFallthroughCasesInSwitch && tsc -p packages/testkit --noEmit --noUnusedLocals --noUnusedParameters --noFallthroughCasesInSwitch && find packages/core/src packages/testkit/src tests -type f \\( -name \"*.js\" -o -name \"*.mjs\" \\) -exec sh -c 'for f do node --check \"$f\" || exit 1; done' sh {} +"
   },
   "devDependencies": {

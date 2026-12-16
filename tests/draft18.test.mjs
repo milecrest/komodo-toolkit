@@ -1,3 +1,4 @@
+import {gitFixtureRunner} from './git-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,readFile,stat,rm,mkdir,readdir} from 'node:fs/promises';
@@ -10,6 +11,7 @@ const ok=stdout=>({code:0,stdout,stderr:''});
 const oid='1'.repeat(24),server='2'.repeat(24),image='ghcr.io/example/utility@sha256:'+'c'.repeat(64);
 
 test('Git metadata rejects real Git inline worktree and BOM-prefixed include syntax before Git is run',async()=>{
+ const run=gitFixtureRunner;
  const dir=await mkdtemp(join(homedir(),'toolkit-git18-'));try{
   await k.command(run,'git',['init','--quiet',dir],5000);
   const config=join(dir,'.git/config'),original=await readFile(config,'utf8');
