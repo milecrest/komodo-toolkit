@@ -1,0 +1,8 @@
+{
+  "name": "toolkit-jsr-build",
+  "dependencies": {
+    "@deno/linux-x64-glibc": "2.5.6",
+    "@types/node": "22.20.8"
+  },
+  "private": true
+}

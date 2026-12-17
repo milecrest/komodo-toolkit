@@ -1,5 +1,17 @@
 # Changelog
 
+## Development draft 35 — JSR publishing
+
+- Replace GitHub Packages publication with JSR publishing through GitHub Actions OIDC.
+- Compare compiled exports, JavaScript and TypeScript declarations with JSR development versions. Keep documentation out of version decisions.
+- Dry-run the package with locked Deno and verify its exports before upload.
+
+## Development draft 34 — GitHub Packages
+
+- Build and test the core as `@milecrest/komodo-toolkit` and publish changed development versions on verified main pushes.
+- Skip documentation-only pushes, unchanged builds and repeated versions. Include publication status in the final summary.
+- Preserve private workspace names, the historical compatibility contract and the existing utility image.
+
 ## 0.1.0-draft.33 — portable Git checks and consolidated CI reporting
 
 - Match literal brackets in Git configuration with POSIX bracket expressions for GNU awk and mawk. Exercise both when installed.

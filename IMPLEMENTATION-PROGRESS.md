@@ -1,5 +1,21 @@
 # Komodo Toolkit — implementation progress and change report
 
+Draft 35 | JSR development publication prepared
+
+Replaced the GitHub Packages publisher with a JSR build and dry run. Only the verified main push publisher requests OIDC. Core, testkit and image runtime implementations remain unchanged. JSR setup and first publication are described in docs/jsr.md.
+
+All 198 tests passed locally. Lint, actionlint, workspace package smoke tests and Deno publish dry runs passed. In an isolated copy, a README change and source comment preserved the package digest. Adding a real export changed it. No live JSR publication, GitHub Actions execution or Docker builds were performed during this revision.
+
+Draft 34 | GitHub Packages development workflow prepared
+
+The main workflow checks changed core inputs, compares the compiled package fingerprint with the development tag, tests the exact package in a clean consumer and publishes to GitHub Packages when eligible. The internal core workspace stays at draft 33. Development distribution versions are generated in an isolated staging directory. The optional testkit, image distribution and consumers are unchanged.
+
+Local verification used Node 22.16.0 and locked TypeScript 5.7.3. All 198 tests passed with GNU awk and mawk installed. Lint, private workspace package checks, clean GitHub package installation, offline npm publication dry run, workflow lint and simulated summary checks passed. Live registry authentication, GitHub Actions execution, Docker and stable release gates remain unverified. No package was uploaded.
+
+Drafts 32 and 33 added failure reporting, updated the Alpine package pin and fixed Git metadata validation across awk implementations.
+
+## Earlier verification
+
 Draft 31 | Unpublished candidate | Approved plan revision 1.15
 
 Implemented the two approved standalone additions: `verifyProtectedPathAcl` (read-only protected path, filesystem and ACL evidence with explicit owner/filesystem policy, optional missing target, conditional ZFS CLI, no storage mutations) and `awaitUpdateOutcome` (shared existing poller, structured verified success/failed/unknown outcomes, sanitized bounded failed-stage diagnostics, no mutation retry). Kept the historical poller and POSIX ACL helper contracts. No new dependency, service, management workflow, dataset creation, or consumer data in the toolkit. The consumer integration remains a separate source artifact. Plan 1.15 records the approved amendment only.

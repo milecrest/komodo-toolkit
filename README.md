@@ -1,6 +1,8 @@
 # Komodo Toolkit
 
-Standalone, caller-controlled reusable library for integrating applications with Komodo. **Early source draft — not published, not production-ready.**
+Standalone, caller-controlled reusable library for integrating applications with Komodo. **Development preview.**
+
+[JSR setup and automatic builds](docs/jsr.md) covers the installable `@milecrest/komodo-toolkit` package and its version policy.
 
 This repository contains three independent deliverables: a TypeScript core library, optional testing library and generic Python utility container. There is no toolkit CLI, service, registry, application tracking or deployment controller.
 
@@ -15,4 +17,4 @@ Read the guides in this order:
 7. [Verification history](docs/verification.md): earlier draft evidence and limitations.
 8. [Approved implementation plan](IMPLEMENTATION-PLAN.md): unchanged revision 1.13, authoritative scope and permanent compatibility policy.
 
-The toolkit’s original code is licensed under [MIT](LICENSE). Adapted source must be covered by the source owner’s redistribution permission; third-party dependencies and container layers retain their own licenses. Package names are provisional and no public release has been made. Do not deploy this unverified draft as trusted infrastructure.
+The toolkit’s original code is licensed under [MIT](LICENSE). Adapted source must be covered by the source owner’s redistribution permission; third-party dependencies and container layers retain their own licenses. The GitHub development package has no stable support commitment. Do not deploy this unverified draft as trusted infrastructure.

@@ -1,8 +1,11 @@
-name: Verify toolkit (no publication)
+name: Verify toolkit and publish to JSR
 on:
   pull_request:
   push:
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,11 +15,19 @@ jobs:
     timeout-minutes: 15
     outputs:
       report: ${{ steps.results.outputs.report }}
+      changed: ${{ steps.inputs.outputs.changed }}
     steps:
       - id: checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - id: inputs
+        name: Detect core build inputs
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: bash scripts/package-inputs.sh "$BEFORE" >> "$GITHUB_OUTPUT"
       - id: node
         uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
         with:
@@ -37,6 +48,12 @@ jobs:
         run: npm test
       - id: package_smoke
         run: sh tests/package-smoke.sh
+      - id: jsr_package
+        name: Verify JSR development package
+        if: github.event_name != 'push'
+        run: |
+          npm ci --prefix scripts/jsr --ignore-scripts --no-audit --no-fund
+          node scripts/jsr-package.mjs pack "$(mktemp -d)" "$GITHUB_RUN_NUMBER"
       - id: base_checkout
         name: Checkout exact PR base for historical compatibility
         if: github.event_name == 'pull_request'
@@ -147,10 +164,64 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               print(arch + '=' + json.dumps(text), file=out)
           PYTHON
+  publish:
+    name: Publish development package
+    needs: [packages, image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'milecrest/komodo-toolkit' && needs.packages.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: komodo-toolkit-jsr-package
+      cancel-in-progress: false
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
+      published: ${{ steps.upload.outcome }}
+      digest: ${{ steps.pack.outputs.digest }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: main
+      - name: Skip superseded package inputs on older runs
+        id: stale
+        run: |
+          current="$(git rev-parse HEAD)"
+          git checkout --detach "$GITHUB_SHA"
+          bash scripts/package-inputs.sh "$current" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f
+        if: steps.stale.outputs.changed == 'false'
+        with:
+          node-version: '22.16.0'
+          package-manager-cache: false
+      - name: Build and dry-run JSR publication
+        id: pack
+        if: steps.stale.outputs.changed == 'false'
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix scripts/jsr --ignore-scripts --no-audit --no-fund
+          node scripts/jsr-package.mjs pack "$(mktemp -d)" "$GITHUB_RUN_NUMBER"
+      - name: Compare with published JSR development builds
+        id: registry
+        if: steps.pack.outcome == 'success'
+        env:
+          VERSION: ${{ steps.pack.outputs.version }}
+        run: node scripts/jsr-package.mjs check "$VERSION"
+      - name: Publish verified core to JSR using GitHub OIDC
+        id: upload
+        if: steps.registry.outputs.publish == 'true'
+        env:
+          STAGE: ${{ steps.pack.outputs.stage }}
+        run: |
+          cd "$STAGE"
+          "$GITHUB_WORKSPACE/scripts/jsr/node_modules/@deno/linux-x64-glibc/deno" publish
   summary:
     name: Final verification summary
     if: always()
-    needs: [packages, image]
+    needs: [packages, image, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -161,13 +232,23 @@ jobs:
           python3 - <<'PYTHON'
           import json, os
           jobs = json.loads(os.environ['RESULTS'])
-          passed = all(job['result'] == 'success' for job in jobs.values())
+          publish = jobs['publish']
+          passed = all(jobs[key]['result'] == 'success' for key in ('packages', 'image'))
+          passed = passed and publish['result'] in ('success', 'skipped')
           lines = ['Verification ' + ('PASSED' if passed else 'DID NOT PASS')]
           for job, keys in [('packages', ['report']), ('image', ['amd64', 'arm64'])]:
               lines.append(job.capitalize() + ' — ' + jobs[job]['result'])
               for key in keys:
                   value = jobs[job]['outputs'].get(key)
                   lines.extend(json.loads(value).splitlines() if value else [key + ' details unavailable'])
+          result = publish['outputs']
+          if result.get('published') == 'success':
+              lines.append('Published jsr:@milecrest/komodo-toolkit@' + result['version'])
+              lines.append('Code SHA-256 ' + result['digest'])
+          elif publish['result'] == 'success':
+              lines.append('Publication skipped — unchanged or superseded package')
+          else:
+              lines.append('Publication — ' + publish['result'])
           text = '\n'.join('    ' + line for line in lines)
           print(text)
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
