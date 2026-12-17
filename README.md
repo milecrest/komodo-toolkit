@@ -2,6 +2,8 @@
 
 Standalone, caller-controlled reusable library for integrating applications with Komodo. **Development preview.**
 
+[Optional TrueNAS dataset provisioning](docs/truenas.md) covers credentials, parent datasets, initial permissions and the required storage checks. Isolated acceptance is pending.
+
 [JSR setup and automatic builds](docs/jsr.md) covers the installable `@milecrest/komodo-toolkit` package and its version policy.
 
 This repository contains three independent deliverables: a TypeScript core library, optional testing library and generic Python utility container. There is no toolkit CLI, service, registry, application tracking or deployment controller.

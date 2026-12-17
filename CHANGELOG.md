@@ -1,5 +1,11 @@
 # Changelog
 
+## Development draft 36 — optional TrueNAS provisioning
+
+- Add the separate `/truenas` import for exact inspection, verification, authorized child creation, new-root POSIX initialization and namespace access checks.
+- Include failure and TLS tests plus a JSR subpath check. Existing imports and consumers stay unchanged.
+- See [the guide](docs/truenas.md) for the restricted version, role review and outstanding live checks.
+
 ## Development draft 35 — JSR publishing
 
 - Replace GitHub Packages publication with JSR publishing through GitHub Actions OIDC.

@@ -1,5 +1,16 @@
 # Komodo Toolkit — implementation progress and change report
 
+## Draft 36 | Optional TrueNAS dataset provisioning
+
+Implements the toolkit portion of dataset plan 0.3 on the draft 35 JSR source. See [the setup and acceptance guide](docs/truenas.md). The main implementation plan and existing consumers are unchanged.
+
+- Adds an isolated /truenas subpath for bounded authenticated requests, exact inspection, verification, authorized creation and optional new-root POSIX initialization. Includes an independent namespace access helper. Applications still own their installation flow and authorization.
+- The source review targets TrueNAS SCALE 25.04.2.6. API account privileges can exceed the helpers' operations. The native permission method invokes ACL stripping logic even when stripacl is false. Exclusive access and a trivial POSIX ACL are required. Broader grants and shared credential exposure require separate approval.
+- Local checks passed on Node 22.16.0. All 241 tests passed, including synthetic middleware failures and local TLS checks. TypeScript lint, installed package smoke, draft 35 contract comparison, unchanged default bundle comparison and Deno JSR dry run passed.
+- Pending isolated acceptance covers the actual appliance, Core credential delivery and certificate trust, effective roles, visibility, jobs, mount propagation and workload access. No real keys, appliance changes, catalog changes, registry publication or application migrations were performed.
+
+## Previous work
+
 Draft 35 | JSR development publication prepared
 
 Replaced the GitHub Packages publisher with a JSR build and dry run. Only the verified main push publisher requests OIDC. Core, testkit and image runtime implementations remain unchanged. JSR setup and first publication are described in docs/jsr.md.

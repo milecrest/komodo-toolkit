@@ -1,0 +1,852 @@
+// Optional subpath. No RPC interface, credential or filesystem client is exported.
+import { within } from './action.js';
+import { command, type CommandRunner } from './host.js';
+import { assertMount, verifyProtectedPathAcl } from './host-checks.js';
+import { parseStrictJson } from './json.js';
+
+export interface TrueNasProfile {
+  endpoint: string;
+  username: string;
+  uid: number;
+  roots: readonly string[];
+  timeoutMs: number;
+  /** Exact effective roles reviewed on this host. A role can grant more than these helpers use. */
+  approvedRoles: readonly string[];
+  completeVisibilityVerified: boolean;
+  allowCreate: boolean;
+  allowSetPerm: boolean;
+}
+export interface TrueNasConnection {
+  close(): void;
+}
+export interface TrueNasPermissions {
+  uid: number;
+  gid: number;
+  mode: string;
+}
+type Source = 'LOCAL' | 'INHERITED' | 'DEFAULT';
+export interface TrueNasRequest {
+  name: string;
+  encrypted: boolean;
+  /** Expected ancestor key root, required for inherited encryption. */
+  encryptionRoot?: string;
+  compression?: 'LZ4' | 'OFF' | 'ZSTD';
+  compressionSource?: 'LOCAL' | 'INHERITED';
+  quotaBytes?: number | null;
+  recordSize?: '128K' | '1M';
+  root?: TrueNasPermissions;
+  existingModes?: readonly string[];
+}
+export interface TrueNasAuthorization {
+  reuse: boolean;
+  create: boolean;
+  initialize: boolean;
+  /** Trusted caller holds an exclusive lock covering creation and all root path checks. */
+  exclusive: boolean;
+  parentTraversalVerified: boolean;
+}
+export interface TrueNasDataset {
+  name: string;
+  mountpoint: string;
+  encrypted: boolean;
+  encryptionRoot: string | null;
+  locked: boolean;
+  readonly: boolean;
+  aclType: string;
+  aclMode: string;
+  caseSensitivity: string;
+  compression: string;
+  compressionSource: Source;
+  quotaBytes: number | null;
+  recordBytes: number;
+  creation: string;
+}
+type Mutation = 'not-submitted' | 'confirmed' | 'failed' | 'unknown';
+export interface TrueNasResult {
+  name: string;
+  status: 'existing-compatible' | 'created-and-verified' | 'absent' | 'conflict' | 'failed' | 'unverified';
+  stage: 'inspect' | 'parent' | 'path' | 'create' | 'verify' | 'permissions' | 'job' | 'complete';
+  creation: Mutation;
+  permissions: Mutation;
+  jobId?: number;
+  dataset?: TrueNasDataset;
+  root?: TrueNasPermissions;
+  differences: string[];
+  requiredMount: { source: string; destination: string; writable: true };
+  peripheryAccess: 'unverified';
+  workloadAccess: 'unverified';
+}
+
+type Row = Record<string, unknown>;
+function requireValid(ok: unknown): asserts ok {
+  if (!ok) throw new Error('Invalid or incomplete TrueNAS input or evidence');
+}
+function row(value: unknown, keys?: string[]): Row {
+  requireValid(value !== null && typeof value === 'object' && !Array.isArray(value));
+  if (keys) requireValid(Object.keys(value).every((k) => keys.includes(k)));
+  return value as Row;
+}
+function id(n: unknown): n is number {
+  return Number.isSafeInteger(n) && Number(n) >= 0 && Number(n) < 2147483647;
+}
+function mode(s: unknown): s is string {
+  return typeof s === 'string' && /^0[0-7]{3}$/.test(s) && s !== '0000';
+}
+function validName(s: unknown): asserts s is string {
+  requireValid(typeof s === 'string' && s.length <= 200);
+  const parts = s.split('/');
+  requireValid(
+    parts.length >= 2 &&
+      parts.length <= 32 &&
+      /^[A-Za-z]/.test(s) &&
+      !/^(?:boot-pool|freenas-boot|mirror|raidz|draid|spare|log|cache|special|dedup)/i.test(parts[0]!) &&
+      parts.every((p) => /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(p) && !/^ix-app/i.test(p)),
+  );
+}
+function snapshot<T>(value: T): T {
+  try {
+    return structuredClone(value);
+  } catch {
+    throw new Error('Invalid TrueNAS input');
+  }
+}
+function validateProfile(p: TrueNasProfile) {
+  row(p, [
+    'endpoint',
+    'username',
+    'uid',
+    'roots',
+    'timeoutMs',
+    'approvedRoles',
+    'completeVisibilityVerified',
+    'allowCreate',
+    'allowSetPerm',
+  ]);
+  requireValid(
+    typeof p.endpoint === 'string' && /^wss:\/\/[a-z0-9.-]+(?::[0-9]+)?\/api\/v25\.04\.2$/.test(p.endpoint),
+  );
+  requireValid(
+    new URL(p.endpoint).href === p.endpoint &&
+      typeof p.username === 'string' &&
+      /^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$/.test(p.username) &&
+      id(p.uid) &&
+      p.uid > 0,
+  );
+  requireValid(Number.isInteger(p.timeoutMs) && p.timeoutMs >= 1 && p.timeoutMs <= 300000);
+  requireValid(Array.isArray(p.roots) && p.roots.length > 0 && p.roots.length <= 32);
+  for (const root of p.roots) validName(root);
+  requireValid(p.roots.every((r) => !p.roots.some((other) => r.startsWith(other + '/'))));
+  requireValid(
+    Array.isArray(p.approvedRoles) &&
+      p.approvedRoles.length > 0 &&
+      p.approvedRoles.every((r) => typeof r === 'string' && /^[A-Z0-9_]+$/.test(r) && r !== 'FULL_ADMIN'),
+  );
+  requireValid(
+    [p.completeVisibilityVerified, p.allowCreate, p.allowSetPerm].every((x) => typeof x === 'boolean') &&
+      (!p.allowSetPerm || p.allowCreate) &&
+      (!p.allowCreate || p.completeVisibilityVerified),
+  );
+}
+function validateRequest(q: TrueNasRequest, a?: TrueNasAuthorization) {
+  row(q, [
+    'name',
+    'encrypted',
+    'encryptionRoot',
+    'compression',
+    'compressionSource',
+    'quotaBytes',
+    'recordSize',
+    'root',
+    'existingModes',
+  ]);
+  validName(q.name);
+  requireValid(typeof q.encrypted === 'boolean');
+  if (q.encrypted) {
+    requireValid(
+      typeof q.encryptionRoot === 'string' &&
+        q.encryptionRoot.length > 0 &&
+        q.name.startsWith(q.encryptionRoot + '/'),
+    );
+  } else requireValid(!('encryptionRoot' in q));
+  if ('compression' in q) requireValid(['LZ4', 'OFF', 'ZSTD'].includes(q.compression!));
+  if ('compressionSource' in q)
+    requireValid(q.compression && ['LOCAL', 'INHERITED'].includes(q.compressionSource!));
+  if ('quotaBytes' in q)
+    requireValid(q.quotaBytes === null || (Number.isSafeInteger(q.quotaBytes) && q.quotaBytes! >= 1073741824));
+  if ('recordSize' in q) requireValid(q.recordSize === '128K' || q.recordSize === '1M');
+  if ('root' in q) {
+    row(q.root, ['uid', 'gid', 'mode']);
+    requireValid(q.root && id(q.root.uid) && id(q.root.gid) && mode(q.root.mode));
+  }
+  if ('existingModes' in q)
+    requireValid(
+      q.root &&
+        Array.isArray(q.existingModes) &&
+        q.existingModes.length <= 8 &&
+        Array.from(q.existingModes).every(mode),
+    );
+  if (a !== undefined) {
+    const flags = ['reuse', 'create', 'initialize', 'exclusive', 'parentTraversalVerified'];
+    const input = row(a, flags);
+    requireValid(flags.every((k) => typeof input[k] === 'boolean') && (!a.initialize || (a.create && q.root)));
+  }
+}
+
+type Method =
+  | 'auth.login_ex'
+  | 'system.version'
+  | 'pool.dataset.query'
+  | 'pool.dataset.create'
+  | 'filesystem.stat'
+  | 'filesystem.statfs'
+  | 'filesystem.getacl'
+  | 'filesystem.listdir'
+  | 'filesystem.setperm'
+  | 'core.get_jobs';
+function filter(key: 'id' | 'name', value: string | number) {
+  const match = [key, '=', value];
+  return [match];
+}
+class Denied extends Error {}
+class Conflict extends Error {}
+function compatible(ok: unknown, field: string): asserts ok {
+  if (!ok) throw new Conflict(field);
+}
+
+// One outstanding request and one monotonic deadline for the entire connection.
+class Session {
+  private socket: WebSocket;
+  private serial = 0;
+  private end: number;
+  private timer: ReturnType<typeof setTimeout>;
+  private pending: { resolve: (value: unknown) => void; reject: (reason: Error) => void } | undefined;
+  private closed = false;
+  busy = false;
+  readonly opened: Promise<void>;
+  constructor(readonly profile: TrueNasProfile) {
+    this.end = performance.now() + profile.timeoutMs;
+    const ws = (this.socket = new WebSocket(profile.endpoint));
+    this.timer = setTimeout(() => this.close(), profile.timeoutMs);
+    this.opened = new Promise<void>((resolve, reject) => {
+      ws.onopen = () => {
+        if (ws.url !== profile.endpoint || ws.readyState !== 1 || this.closed) return this.close();
+        this.pending = undefined;
+        resolve();
+      };
+      ws.onerror = ws.onclose = () => this.close();
+      this.pending = { resolve: () => {}, reject };
+    });
+    ws.onmessage = (event) => {
+      try {
+        const p = this.pending;
+        requireValid(
+          p &&
+            this.serial > 0 &&
+            performance.now() < this.end &&
+            typeof event.data === 'string' &&
+            event.data.length <= 524288 &&
+            new TextEncoder().encode(event.data).length <= 524288,
+        );
+        const msg = row(parseStrictJson(event.data), ['jsonrpc', 'id', 'error', 'result']);
+        requireValid(msg.jsonrpc === '2.0' && msg.id === this.serial && 'error' in msg !== 'result' in msg);
+        if ('error' in msg) {
+          const e = row(msg.error);
+          const data = row(e.data);
+          if (
+            Number.isInteger(e.code) &&
+            Number(e.code) < 0 &&
+            typeof e.message === 'string' &&
+            ((data.error === 13 && data.errname === 'EACCES') || (data.error === 1 && data.errname === 'EPERM'))
+          ) {
+            p.reject(new Denied());
+          } else {
+            this.close();
+            return;
+          }
+        } else p.resolve(msg.result);
+        this.pending = undefined;
+      } catch {
+        this.close();
+      }
+    };
+  }
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    clearTimeout(this.timer);
+    this.pending?.reject(new Error('TrueNAS request interrupted'));
+    this.pending = undefined;
+    const ws = this.socket;
+    ws.onmessage = ws.onerror = ws.onclose = ws.onopen = null;
+    try {
+      ws.close();
+    } catch {
+      /* never expose a native error */
+    }
+  }
+  call(method: Method, params: unknown[], submitted?: () => void): Promise<unknown> {
+    requireValid(
+      !this.closed &&
+        this.socket.readyState === 1 &&
+        performance.now() < this.end &&
+        this.serial < 256 &&
+        !this.pending,
+    );
+    const payload = JSON.stringify({ jsonrpc: '2.0', id: ++this.serial, method, params });
+    requireValid(payload.length <= 16384);
+    return new Promise((resolve, reject) => {
+      this.pending = { resolve, reject };
+      try {
+        submitted?.();
+        this.socket.send(payload);
+      } catch {
+        this.close();
+      }
+    });
+  }
+  async query(name: string) {
+    const result = await this.call('pool.dataset.query', [
+      filter('id', name),
+      { extra: { retrieve_children: false, retrieve_user_props: false } },
+    ]);
+    requireValid(Array.isArray(result) && result.length <= 1);
+    if (!result.length) {
+      requireValid(this.profile.completeVisibilityVerified);
+      return null;
+    }
+    return normalize(result[0], name);
+  }
+}
+const sessions = new WeakMap<TrueNasConnection, Session>();
+
+/** Use only from a trusted runtime with verified, non-redirecting native WSS and normal certificate checks. */
+export async function connectTrueNas(profile: TrueNasProfile, apiKey: string): Promise<TrueNasConnection> {
+  let session: Session | undefined;
+  try {
+    const p = snapshot(profile);
+    const runtime = globalThis as {
+      process?: { versions?: { node?: string }; env?: Record<string, string> };
+      Deno?: unknown;
+    };
+    if (!runtime.Deno && runtime.process?.versions?.node)
+      requireValid(runtime.process.env?.NODE_TLS_REJECT_UNAUTHORIZED !== '0');
+    validateProfile(p);
+    requireValid(typeof apiKey === 'string' && /^[!-~]{1,4096}$/.test(apiKey));
+    session = new Session(p);
+    await session.opened;
+    const auth = row(
+      await session.call('auth.login_ex', [
+        {
+          mechanism: 'API_KEY_PLAIN',
+          username: p.username,
+          api_key: apiKey,
+          login_options: { user_info: true },
+        },
+      ]),
+    );
+    requireValid(auth.response_type === 'SUCCESS');
+    const user = row(auth.user_info);
+    const roles = row(user.privilege).roles;
+    requireValid(
+      user.pw_name === p.username &&
+        user.pw_uid === p.uid &&
+        Array.isArray(roles) &&
+        roles.length === p.approvedRoles.length &&
+        roles.every((r) => p.approvedRoles.includes(r)) &&
+        p.approvedRoles.every((r) => roles.includes(r)) &&
+        roles.includes('DATASET_READ') &&
+        roles.includes('FILESYSTEM_ATTRS_READ') &&
+        (!p.allowCreate || roles.includes('DATASET_WRITE')) &&
+        (!p.allowSetPerm || roles.includes('FILESYSTEM_ATTRS_WRITE')),
+    );
+    requireValid((await session.call('system.version', [])) === 'TrueNAS-25.04.2.6');
+    return connected(session);
+  } catch {
+    session?.close();
+    throw new Error('TrueNAS profile, authentication or version check failed');
+  }
+}
+// Keep the handle's closure separate from the authentication frame.
+function connected(session: Session): TrueNasConnection {
+  const handle = Object.freeze({
+    close: () => {
+      session.close();
+      sessions.delete(handle);
+    },
+  });
+  sessions.set(handle, session);
+  return handle;
+}
+function acquire(handle: TrueNasConnection, name: string) {
+  validName(name);
+  const s = sessions.get(handle);
+  requireValid(s && !s.busy && s.profile.roots.some((r) => name.startsWith(r + '/')));
+  s.busy = true;
+  return s;
+}
+export async function inspectTrueNasDataset(
+  handle: TrueNasConnection,
+  name: string,
+): Promise<TrueNasDataset | null> {
+  const s = acquire(handle, name);
+  try {
+    return await s.query(name);
+  } catch {
+    throw new Error('TrueNAS dataset inspection unverified');
+  } finally {
+    s.busy = false;
+  }
+}
+
+function normalize(raw: unknown, name: string): TrueNasDataset {
+  const d = row(raw);
+  requireValid(d.id === name && d.name === name && d.pool === name.split('/')[0]);
+  compatible(d.type === 'FILESYSTEM', 'type');
+  requireValid(
+    typeof d.encrypted === 'boolean' && typeof d.locked === 'boolean' && typeof d.mountpoint === 'string',
+  );
+  compatible(d.mountpoint === '/mnt/' + name, 'mountpoint');
+  const encryptionRoot = d.encryption_root;
+  if (d.encrypted) {
+    requireValid(
+      typeof encryptionRoot === 'string' &&
+        encryptionRoot.length > 0 &&
+        (name === encryptionRoot || name.startsWith(encryptionRoot + '/')) &&
+        d.key_loaded === !d.locked,
+    );
+  } else requireValid(encryptionRoot === null && !d.locked);
+  function text(field: string, key = 'value') {
+    const value = row(d[field])[key];
+    requireValid(typeof value === 'string' && /^[A-Za-z0-9_-]{1,48}$/.test(value));
+    return value;
+  }
+  const source = text('compression', 'source');
+  requireValid(source === 'LOCAL' || source === 'INHERITED' || source === 'DEFAULT');
+  const ro = text('readonly');
+  requireValid(ro === 'ON' || ro === 'OFF');
+  function bytes(field: string) {
+    const raw = text(field, 'rawvalue');
+    requireValid(/^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)));
+    return Number(raw);
+  }
+  const creation = text('creation', 'rawvalue');
+  requireValid(/^\d+$/.test(creation));
+  return {
+    name,
+    mountpoint: d.mountpoint,
+    encrypted: d.encrypted,
+    encryptionRoot: encryptionRoot as string | null,
+    locked: d.locked,
+    readonly: ro === 'ON',
+    aclType: text('acltype'),
+    aclMode: text('aclmode'),
+    caseSensitivity: text('casesensitivity'),
+    compression: text('compression'),
+    compressionSource: source,
+    quotaBytes: bytes('quota') || null,
+    recordBytes: bytes('recordsize'),
+    creation,
+  };
+}
+function checkDataset(d: TrueNasDataset, q: TrueNasRequest, parent = false) {
+  compatible(!d.locked, 'locked');
+  compatible(!d.readonly, 'readonly');
+  compatible(d.encrypted === q.encrypted, 'encrypted');
+  compatible(d.encryptionRoot === (q.encryptionRoot ?? null), 'encryptionRoot');
+  compatible(d.aclType === 'POSIX' && d.aclMode === 'DISCARD', 'aclType/aclMode');
+  compatible(d.caseSensitivity === 'SENSITIVE', 'caseSensitivity');
+  if (parent && q.compressionSource !== 'INHERITED') return;
+  if (q.compression) compatible(d.compression === q.compression, 'compression');
+  if (parent) return;
+  if (q.compressionSource) compatible(d.compressionSource === q.compressionSource, 'compressionSource');
+  if ('quotaBytes' in q) compatible(d.quotaBytes === q.quotaBytes, 'quotaBytes');
+  if (q.recordSize) compatible(d.recordBytes === (q.recordSize === '1M' ? 1048576 : 131072), 'recordSize');
+}
+async function rootEvidence(s: Session, d: TrueNasDataset) {
+  const path = d.mountpoint;
+  const stat = row(await s.call('filesystem.stat', [path]));
+  compatible(
+    stat.type === 'DIRECTORY' &&
+      stat.realpath === path &&
+      stat.is_mountpoint === true &&
+      stat.is_ctldir === false,
+    'mount',
+  );
+  compatible(stat.acl === false, 'extended ACL');
+  requireValid(
+    id(stat.uid) &&
+      id(stat.gid) &&
+      typeof stat.mode === 'number' &&
+      Number.isInteger(stat.mode) &&
+      stat.mode >= 0o40000 &&
+      stat.mode <= 0o40777,
+  );
+  const mount = row(await s.call('filesystem.statfs', [path]));
+  compatible(
+    mount.source === d.name &&
+      mount.dest === path &&
+      mount.fstype === 'zfs' &&
+      Array.isArray(mount.flags) &&
+      mount.flags.includes('RW') &&
+      !mount.flags.includes('RO'),
+    'mount source or flags',
+  );
+  requireValid(
+    typeof mount.fsid === 'string' &&
+      mount.fsid.length > 0 &&
+      [stat.dev, stat.inode, stat.mount_id].every((n) => Number.isSafeInteger(n) && Number(n) > 0),
+  );
+  const acl = row(await s.call('filesystem.getacl', [path, true, false]));
+  compatible(
+    acl.path === path &&
+      acl.uid === stat.uid &&
+      acl.gid === stat.gid &&
+      acl.acltype === 'POSIX1E' &&
+      acl.trivial === true &&
+      Array.isArray(acl.acl) &&
+      acl.acl.length === 3,
+    'root ACL',
+  );
+  const tags = new Set(['USER_OBJ', 'GROUP_OBJ', 'OTHER']);
+  for (const entry of acl.acl) {
+    const ace = row(entry);
+    compatible(
+      ace.default === false && typeof ace.tag === 'string' && tags.delete(ace.tag),
+      'extended or default ACL',
+    );
+    const bits = (stat.mode >> (ace.tag === 'USER_OBJ' ? 6 : ace.tag === 'GROUP_OBJ' ? 3 : 0)) & 7;
+    const perms = row(ace.perms);
+    compatible(
+      perms.READ === !!(bits & 4) && perms.WRITE === !!(bits & 2) && perms.EXECUTE === !!(bits & 1),
+      'ACL mode',
+    );
+  }
+  return {
+    dev: stat.dev,
+    mountId: stat.mount_id,
+    identity: JSON.stringify([
+      d.name,
+      d.creation,
+      d.encryptionRoot,
+      mount.fsid,
+      stat.dev,
+      stat.mount_id,
+      stat.inode,
+    ]),
+    permissions: { uid: stat.uid, gid: stat.gid, mode: '0' + (stat.mode & 0o777).toString(8).padStart(3, '0') },
+  };
+}
+async function empty(s: Session, path: string, child?: string) {
+  const found = await s.call('filesystem.listdir', [
+    path,
+    child ? filter('name', child) : [],
+    { limit: 1, select: ['name'] },
+  ]);
+  requireValid(Array.isArray(found));
+  compatible(found.length === 0, child ? 'mount path exists' : 'root is not empty');
+}
+async function waitForJob(s: Session, job: number, path: string, r: TrueNasResult) {
+  r.jobId = job;
+  r.stage = 'job';
+  for (let i = 0; i < 120; i++) {
+    const jobs = await s.call('core.get_jobs', [filter('id', job), {}]);
+    requireValid(Array.isArray(jobs) && jobs.length === 1);
+    const j = row(jobs[0]);
+    requireValid(
+      j.id === job &&
+        j.method === 'filesystem.setperm' &&
+        Array.isArray(j.arguments) &&
+        j.arguments.length === 1 &&
+        row(j.arguments[0]).path === path,
+    );
+    if (j.state === 'SUCCESS' && j.error === null) {
+      r.permissions = 'confirmed';
+      return;
+    }
+    if (j.state === 'FAILED' || j.state === 'ABORTED') {
+      r.permissions = 'failed';
+      throw new Denied();
+    }
+    requireValid(j.state === 'WAITING' || j.state === 'RUNNING');
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error('Job unverified');
+}
+function checkPermissions(r: TrueNasResult, q: TrueNasRequest, existing: boolean) {
+  if (!q.root) return;
+  requireValid(r.root);
+  if (r.root.uid !== q.root.uid) r.differences.push('uid');
+  if (r.root.gid !== q.root.gid) r.differences.push('gid');
+  if (r.root.mode !== q.root.mode && !(existing && q.existingModes?.includes(r.root.mode)))
+    r.differences.push('mode');
+  if (r.differences.length) throw new Conflict('');
+}
+async function operate(
+  handle: TrueNasConnection,
+  request: TrueNasRequest,
+  authorization?: TrueNasAuthorization,
+): Promise<TrueNasResult> {
+  const q = snapshot(request),
+    a = snapshot(authorization);
+  validateRequest(q, a);
+  const { name } = q,
+    path = '/mnt/' + name;
+  const s = acquire(handle, name);
+  const r: TrueNasResult = {
+    name,
+    status: 'unverified',
+    stage: 'inspect',
+    creation: 'not-submitted',
+    permissions: 'not-submitted',
+    differences: [],
+    requiredMount: { source: path, destination: path, writable: true },
+    peripheryAccess: 'unverified',
+    workloadAccess: 'unverified',
+  };
+  try {
+    const existing = await s.query(name);
+    if (existing) {
+      r.dataset = existing;
+      if (a) compatible(a.reuse, 'reuse disabled');
+      checkDataset(existing, q);
+      r.root = (await rootEvidence(s, existing)).permissions;
+      checkPermissions(r, q, true);
+      r.stage = 'complete';
+      r.status = 'existing-compatible';
+      return r;
+    }
+    if (!a?.create) {
+      r.status = 'absent';
+      return r;
+    }
+    if (
+      !s.profile.allowCreate ||
+      !a.exclusive ||
+      !a.parentTraversalVerified ||
+      (a.initialize && !s.profile.allowSetPerm)
+    )
+      throw new Denied();
+    r.stage = 'parent';
+    const parentName = name.slice(0, name.lastIndexOf('/'));
+    const parent = await s.query(parentName);
+    compatible(parent, 'parent missing');
+    checkDataset(parent, q, true);
+    const parentRoot = await rootEvidence(s, parent);
+    compatible((parseInt(parentRoot.permissions.mode, 8) & 0o022) === 0, 'writable parent');
+    r.stage = 'path';
+    await empty(s, parent.mountpoint, name.slice(parentName.length + 1));
+    const payload = {
+      name,
+      type: 'FILESYSTEM',
+      share_type: 'GENERIC',
+      create_ancestors: false,
+      inherit_encryption: true,
+      acltype: 'POSIX',
+      aclmode: 'DISCARD',
+      casesensitivity: 'SENSITIVE',
+      ...(q.compression && q.compressionSource !== 'INHERITED' ? { compression: q.compression } : {}),
+      ...('quotaBytes' in q ? { quota: q.quotaBytes } : {}),
+      ...(q.recordSize ? { recordsize: q.recordSize } : {}),
+    };
+    r.stage = 'create';
+    const response = await s.call('pool.dataset.create', [payload], () => {
+      r.creation = 'unknown';
+    });
+    const acknowledged = normalize(response, name);
+    r.creation = 'confirmed';
+    r.dataset = acknowledged;
+    r.stage = 'verify';
+    checkDataset(acknowledged, q);
+    compatible(acknowledged.encryptionRoot === parent.encryptionRoot, 'encryption inheritance');
+    async function confirm() {
+      const d = await s.query(name);
+      requireValid(
+        d && d.creation === acknowledged.creation && d.encryptionRoot === acknowledged.encryptionRoot,
+      );
+      r.dataset = d;
+      checkDataset(d, q);
+      const root = await rootEvidence(s, d);
+      compatible(root.dev !== parentRoot.dev && root.mountId !== parentRoot.mountId, 'parent mount');
+      r.root = root.permissions;
+      return root.identity;
+    }
+    const identity = await confirm();
+
+    if (q.root && a.initialize) {
+      r.stage = 'permissions';
+      // Check emptiness and a second independently observed mount immediately before setperm.
+      await empty(s, path);
+      requireValid((await confirm()) === identity);
+      const job = await s.call(
+        'filesystem.setperm',
+        [
+          {
+            path,
+            uid: q.root.uid,
+            gid: q.root.gid,
+            mode: q.root.mode,
+            options: { recursive: false, traverse: false, stripacl: false },
+          },
+        ],
+        () => {
+          r.permissions = 'unknown';
+        },
+      );
+      requireValid(id(job) && job > 0);
+      await waitForJob(s, job, path, r);
+      r.stage = 'verify';
+      requireValid((await confirm()) === identity);
+    }
+    checkPermissions(r, q, false);
+    r.status = 'created-and-verified';
+    r.stage = 'complete';
+  } catch (error) {
+    if (error instanceof Denied) {
+      // A middleware permission error can occur after a partial write.
+      r.status = r.creation === 'unknown' || r.permissions === 'unknown' ? 'unverified' : 'failed';
+    } else if (error instanceof Conflict && r.creation !== 'unknown') {
+      if (error.message) r.differences.push(error.message);
+      r.status = 'conflict';
+    }
+    if (r.status === 'unverified' || r.permissions === 'unknown') handle.close();
+  } finally {
+    s.busy = false;
+  }
+  return r;
+}
+export function verifyTrueNasDataset(
+  connection: TrueNasConnection,
+  request: TrueNasRequest,
+): Promise<TrueNasResult> {
+  return operate(connection, request);
+}
+export function ensureTrueNasDataset(
+  connection: TrueNasConnection,
+  request: TrueNasRequest,
+  authorization: TrueNasAuthorization,
+): Promise<TrueNasResult> {
+  requireValid(authorization !== undefined);
+  return operate(connection, request, authorization);
+}
+
+/** Independent caller-supplied namespace. Bind the runner to the observed server and daemon before calling. */
+export interface TrueNasAccess {
+  name: string;
+  namespace: 'periphery' | 'workload';
+  server: string;
+  daemon: string;
+  uid: number;
+  gid: number;
+  groups: readonly number[];
+  uidMap: string;
+  gidMap: string;
+  owners: readonly number[];
+  timeoutMs: number;
+  writeProbe: boolean;
+}
+export async function verifyTrueNasAccess(
+  runner: CommandRunner,
+  expected: TrueNasAccess,
+  observed: { server: string; daemon: string; namespace: 'periphery' | 'workload' },
+): Promise<{ namespace: 'periphery' | 'workload'; mount: string; write: 'verified' | 'untested' }> {
+  const p = snapshot(expected);
+  validName(p.name);
+  const path = '/mnt/' + p.name;
+  requireValid(
+    typeof runner === 'function' &&
+      typeof p.server === 'string' &&
+      p.server &&
+      typeof p.daemon === 'string' &&
+      p.daemon &&
+      (p.namespace === 'periphery' || p.namespace === 'workload') &&
+      observed?.namespace === p.namespace &&
+      observed.server === p.server &&
+      observed.daemon === p.daemon &&
+      id(p.uid) &&
+      id(p.gid) &&
+      Array.isArray(p.groups) &&
+      p.groups.length &&
+      Array.from(p.groups).every(id) &&
+      Array.isArray(p.owners) &&
+      p.owners.length &&
+      Array.from(p.owners).every(id) &&
+      [p.uidMap, p.gidMap].every(
+        (m) => typeof m === 'string' && m.length <= 4096 && /^\d+ \d+ \d+(\n\d+ \d+ \d+)*$/.test(m),
+      ) &&
+      typeof p.writeProbe === 'boolean' &&
+      Number.isInteger(p.timeoutMs) &&
+      p.timeoutMs > 0 &&
+      p.timeoutMs <= 300000,
+  );
+  const end = performance.now() + p.timeoutMs;
+  const left = () => {
+    const ms = Math.floor(end - performance.now());
+    requireValid(ms > 0);
+    return ms;
+  };
+  let probing = false;
+  try {
+    return await within(async () => {
+      await assertMount(runner, path, { source: p.name, target: path, fstype: 'zfs' }, left());
+      const acl = await verifyProtectedPathAcl(runner, {
+        path,
+        kind: 'directory',
+        owners: p.owners,
+        filesystems: ['zfs', 'overlayfs', 'tmpfs', 'ext2/ext3', 'xfs', 'btrfs'],
+        timeoutMs: left(),
+      });
+      requireValid(acl.runnerUid === p.uid && acl.state === 'present');
+      const check = String.raw`set -eu
+p=$1
+[ "$(id -u)" = "$2" ] && [ "$(id -g)" = "$3" ] || exit 1
+[ "$(id -G)" = "$4" ] || exit 1
+[ "$(awk '{$1=$1;print}' /proc/self/uid_map)" = "$5" ] || exit 1
+[ "$(awk '{$1=$1;print}' /proc/self/gid_map)" = "$6" ] || exit 1
+[ "$(realpath -e -- "$p")" = "$p" ] && [ -d "$p" ] && [ -x "$p" ] && [ -w "$p" ] || exit 1
+[ "$(findmnt -rn -M "$p" -o SOURCE,FSTYPE)" = "$7 zfs" ] || exit 1
+flags=$(findmnt -rn -M "$p" -o OPTIONS)
+case ",$flags," in *,ro,*) exit 1;; *,rw,*) ;; *) exit 1;; esac
+if [ "$8" = yes ]; then
+  umask 077
+  tmp=$(mktemp -- "$p/.toolkit-probe.XXXXXXXXXX")
+  identity=$(stat -c '%d:%i:%h' -- "$tmp")
+  [ ! -L "$tmp" ] && [ -f "$tmp" ] && [ "$(stat -c '%h' -- "$tmp")" = 1 ] || exit 1
+  cleanup() {
+    [ ! -L "$tmp" ] && [ "$(stat -c '%d:%i:%h' -- "$tmp")" = "$identity" ] || return 1
+    rm -- "$tmp"
+  }
+  trap cleanup EXIT
+  printf '%s' "$identity" > "$tmp"
+  [ "$(cat -- "$tmp")" = "$identity" ] || exit 1
+  trap - EXIT
+  cleanup
+fi
+printf 'verified\n'`;
+      const args = [
+        '-c',
+        check,
+        'sh',
+        path,
+        String(p.uid),
+        String(p.gid),
+        p.groups.join(' '),
+        p.uidMap,
+        p.gidMap,
+        p.name,
+        p.writeProbe ? 'yes' : 'no',
+      ];
+      const remaining = left();
+      probing = p.writeProbe;
+      requireValid((await command(runner, 'sh', args, remaining)) === 'verified\n');
+      return {
+        namespace: p.namespace,
+        mount: path,
+        write: p.writeProbe ? ('verified' as const) : ('untested' as const),
+      };
+    }, left());
+  } catch {
+    throw new Error(
+      probing ? 'Access unverified; inspect possible probe residue' : 'Storage access unverified',
+    );
+  }
+}

@@ -52,7 +52,10 @@ function pack(destination, run) {
   const options = {cwd:stage,stdio:'inherit'};
   execFileSync(deno,['publish','--dry-run'],options);
   execFileSync(deno,['eval','--check',`
-    import {generateIntegration} from './dist/index.js';
+    import * as core from './dist/index.js';
+    import {ensureTrueNasDataset} from './dist/truenas.js';
+    if (typeof ensureTrueNasDataset !== 'function' || 'ensureTrueNasDataset' in core) throw Error('Invalid optional TrueNAS export');
+    const {generateIntegration} = core;
     import {parseStrictJson} from './dist/json.js';
     if (typeof generateIntegration !== 'function' || parseStrictJson('true') !== true) throw Error('Invalid JSR exports');
   `],options);

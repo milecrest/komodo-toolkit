@@ -1,6 +1,6 @@
 {
   "name": "komodo-toolkit-development",
-  "version": "0.1.0-draft.35",
+  "version": "0.1.0-draft.36",
   "private": true,
   "type": "module",
   "workspaces": [
