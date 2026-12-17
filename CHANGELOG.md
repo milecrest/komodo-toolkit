@@ -1,5 +1,10 @@
 # Changelog
 
+## Development draft 37 — TrueNAS 25.10.8
+
+- Accept API v25.10.5 for TrueNAS 25.10.8 and retain v25.04.2 for 25.04.2.6. Reject mismatched pairs before storage access.
+- Exercise provisioning and reuse on both version pairs. See [the endpoint guide](docs/truenas.md) before upgrading.
+
 ## Development draft 36 — optional TrueNAS provisioning
 
 - Add the separate `/truenas` import for exact inspection, verification, authorized child creation, new-root POSIX initialization and namespace access checks.

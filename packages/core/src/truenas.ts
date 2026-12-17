@@ -110,6 +110,11 @@ function snapshot<T>(value: T): T {
     throw new Error('Invalid TrueNAS input');
   }
 }
+// Appliance releases and middleware API revisions have independent version numbers.
+const releases = new Map([
+  ['/api/v25.04.2', 'TrueNAS-25.04.2.6'],
+  ['/api/v25.10.5', 'TrueNAS-25.10.8'],
+]);
 function validateProfile(p: TrueNasProfile) {
   row(p, [
     'endpoint',
@@ -123,10 +128,13 @@ function validateProfile(p: TrueNasProfile) {
     'allowSetPerm',
   ]);
   requireValid(
-    typeof p.endpoint === 'string' && /^wss:\/\/[a-z0-9.-]+(?::[0-9]+)?\/api\/v25\.04\.2$/.test(p.endpoint),
+    typeof p.endpoint === 'string' && /^wss:\/\/[a-z0-9.-]+(?::[0-9]+)?\/api\/v[0-9.]+$/.test(p.endpoint),
   );
+  const url = new URL(p.endpoint);
+  const expectedRelease = releases.get(url.pathname);
   requireValid(
-    new URL(p.endpoint).href === p.endpoint &&
+    url.href === p.endpoint &&
+      expectedRelease !== undefined &&
       typeof p.username === 'string' &&
       /^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$/.test(p.username) &&
       id(p.uid) &&
@@ -146,6 +154,7 @@ function validateProfile(p: TrueNasProfile) {
       (!p.allowSetPerm || p.allowCreate) &&
       (!p.allowCreate || p.completeVisibilityVerified),
   );
+  return expectedRelease;
 }
 function validateRequest(q: TrueNasRequest, a?: TrueNasAuthorization) {
   row(q, [
@@ -330,7 +339,7 @@ export async function connectTrueNas(profile: TrueNasProfile, apiKey: string): P
     };
     if (!runtime.Deno && runtime.process?.versions?.node)
       requireValid(runtime.process.env?.NODE_TLS_REJECT_UNAUTHORIZED !== '0');
-    validateProfile(p);
+    const expectedRelease = validateProfile(p);
     requireValid(typeof apiKey === 'string' && /^[!-~]{1,4096}$/.test(apiKey));
     session = new Session(p);
     await session.opened;
@@ -359,7 +368,7 @@ export async function connectTrueNas(profile: TrueNasProfile, apiKey: string): P
         (!p.allowCreate || roles.includes('DATASET_WRITE')) &&
         (!p.allowSetPerm || roles.includes('FILESYSTEM_ATTRS_WRITE')),
     );
-    requireValid((await session.call('system.version', [])) === 'TrueNAS-25.04.2.6');
+    requireValid((await session.call('system.version', [])) === expectedRelease);
     return connected(session);
   } catch {
     session?.close();

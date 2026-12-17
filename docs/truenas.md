@@ -1,18 +1,27 @@
 # Optional TrueNAS dataset provisioning
 
-Development preview for SCALE 25.04.2.6 and its versioned JSON-RPC endpoint. Live appliance, catalog and workload acceptance is pending. Keep automatic provisioning disabled until the checks below pass. Applications can continue with manually prepared storage and no API credential.
+Development preview for TrueNAS SCALE 25.10.8 and 25.04.2.6. Live appliance, catalog and workload acceptance is pending. Keep automatic provisioning disabled until the checks below pass. Applications can continue with manually prepared storage and no API credential.
+
+## Select the matching WebSocket endpoint
+
+| Appliance release | Trusted endpoint example |
+| --- | --- |
+| TrueNAS-25.10.8 | `wss://nas.example.org/api/v25.10.5` |
+| TrueNAS-25.04.2.6 | `wss://nas.example.org/api/v25.04.2` |
+
+Replace nas.example.org with the appliance hostname covered by the trusted certificate. On upgrade to 25.10.8, change the trusted profile path to `/api/v25.10.5` and rerun read-only checks first. The toolkit checks the exact release returned by system.version before exposing the connection. Unsupported paths are rejected before authentication. No automatic fallback occurs. A certificate issued only for localhost cannot authenticate a LAN address.
 
 ## One-time operator setup
 
 1. Create dedicated parent filesystem datasets in TrueNAS. Example native names are `homedata/apps/komodo-managed-apps` for persistent data and `homedata/apps-scratch/komodo-managed-apps` for disposable data. Their host paths start with `/mnt/`. Keep Periphery's private root, repositories and secrets separate. Select POSIX, DISCARD, case-sensitive storage with no extended or default ACLs. Verify parent ownership, trusted ancestors, traversal, encryption and writable mount state. Disallow group and other writes on the parent. The library creates only explicitly requested descendants.
-2. Verify the intended server, appliance, pool and Docker daemon independently. From the actual trusted Core runtime check DNS, egress and trusted certificate chain and hostname. Use a canonical lowercase endpoint such as `wss://nas.example.org/api/v25.04.2`. Require a native WebSocket implementation with certificate checks enabled and redirects refused. Never disable TLS checks. A matching appliance version alone cannot identify a host.
+2. Verify the intended server, appliance, pool and Docker daemon independently. From the actual trusted Core runtime check DNS, egress and trusted certificate chain and hostname. Use a canonical lowercase endpoint from the table above. Require a native WebSocket implementation with certificate checks enabled and redirects refused. Never disable TLS checks. A matching appliance version alone cannot identify a host.
 3. Review the privileges below before enrolling a dedicated non-root local account. If authorized, create its API key in the TrueNAS UI under API Keys, record the one-time value directly in protected storage and set an expiry. Keep a nonsecret operator profile containing the endpoint, account name, numeric UID, exact effective roles, allowed parent names and flags outside application control. Never accept endpoint, roles or authority from a repository.
 4. Supply the key in memory from a trusted caller. Prefer a dedicated protected file readable only by the intended runtime, mounted read-only into Core. Verify the actual mount audience first. Catalog Additional Storage may expose it to both Core and Periphery. Other privileged Actions in Core may also read it. Shared delivery requires explicit approval. Otherwise stop and use manual storage. Keep the key out of Git, site.env, Action interpolation, variables, process arguments, logs, terminals, workload mounts and runner volumes. The library neither stores nor generates keys. Runtime string erasure cannot be guaranteed.
 5. Rotate by enrolling a replacement, updating the protected source, opening a fresh read-only session and checking identity, then revoking the old key and checking rejection. Revoke immediately on suspected exposure. Close active sessions and review appliance audit records.
 
 ## Authority and evidence
 
-The [pinned middleware source](https://github.com/truenas/middleware/tree/244b717370fe35fb9eefc3096acfbc25f12b57b6/src/middlewared/middlewared) informed this implementation. Review role.py, plugins/auth.py, plugins/pool_/dataset.py, plugins/filesystem.py, plugins/filesystem_/acl.py, utils/filesystem/acl.py and service/core_service.py against the installed release.
+The [25.10.8 middleware](https://github.com/truenas/middleware/tree/29ed02b8082f38494b0d2896bada8151f0d59716/src/middlewared/middlewared) selects v25_10_5 in api/current.py and registers the versioned route in main.py. Its pool_/dataset_query_utils.py returns full dataset names and raw ZFS values. The [25.04.2.6 middleware](https://github.com/truenas/middleware/tree/244b717370fe35fb9eefc3096acfbc25f12b57b6/src/middlewared/middlewared) informed this implementation. Review role.py, plugins/auth.py, plugins/pool_/dataset.py, plugins/filesystem.py, plugins/filesystem_/acl.py, utils/filesystem/acl.py and service/core_service.py against the installed release.
 
 - The client requires API_KEY_PLAIN authentication via auth.login_ex with matching user_info, system.version and exact approved effective roles. FULL_ADMIN is rejected. Read checks require DATASET_READ and FILESYSTEM_ATTRS_READ for pool.dataset.query and filesystem.stat, statfs, getacl and listdir. Confirm complete visibility of the approved tree independently using known present, absent and restricted controls. An empty query is accepted as absence only with completeVisibilityVerified.
 - DATASET_WRITE permits pool.dataset.create and can also allow updates. FILESYSTEM_ATTRS_WRITE allows filesystem.setperm and potentially wider changes. Verify access to the caller's own core.get_jobs records. The toolkit's root restrictions constrain its own calls only. Confirm the actual account can receive acceptable privileges. Obtain separate approval for any broader grants before use. Never automatically grant more access to make a check pass.

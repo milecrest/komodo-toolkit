@@ -4,4 +4,4 @@ Development builds of the core library for Komodo integrations. Select an exact 
 
 See the [source repository](https://github.com/milecrest/komodo-toolkit) for the API guides, usage examples and verification limitations. This is a development preview.
 
-The optional `/truenas` subpath targets TrueNAS SCALE 25.04.2.6. Read the [provisioning guide](https://github.com/milecrest/komodo-toolkit/blob/main/docs/truenas.md) before enabling it. Isolated appliance and Komodo acceptance remains pending.
+The optional `/truenas` subpath targets TrueNAS SCALE 25.10.8 (API v25.10.5) and 25.04.2.6 (API v25.04.2). Read the [provisioning guide](https://github.com/milecrest/komodo-toolkit/blob/main/docs/truenas.md) before enabling it. Isolated appliance and Komodo acceptance remains pending.

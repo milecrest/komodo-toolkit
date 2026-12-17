@@ -67,7 +67,7 @@ function fixture(t, options = {}) {
           user_info: { pw_name: profile.username, pw_uid: profile.uid, privilege: { roles } },
         };
       case 'system.version':
-        return 'TrueNAS-25.04.2.6';
+        return options.release ?? 'TrueNAS-25.04.2.6';
       case 'pool.dataset.query': {
         const n = first[0][2];
         return n === parent || present ? [dataset(n)] : [];
@@ -165,6 +165,9 @@ test('invalid profiles never send credentials', async (t) => {
   for (const endpoint of [
     'ws://test.invalid/api/v25.04.2',
     'wss://test.invalid/api/current',
+    'wss://test.invalid/api/v25.10.8',
+    'wss://test.invalid/api/v25.10.4',
+    'wss://test.invalid/api/v25.10.5?debug=1',
     'wss://user@test.invalid/api/v25.04.2',
     'wss://test.invalid/api/v25.04.2?x=1',
   ]) {
@@ -232,62 +235,85 @@ test('only descendants, known fields, typed values and authorized operations', a
   );
   assert.equal(f.mutations().length, 0);
 });
-test('snapshot inputs, create once, exact permission job, resume on a new connection without writes', async (t) => {
-  const f = fixture(t);
-  const roots = [parent],
-    connection = f.open({ roots });
-  roots[0] = 'else/where';
-  const h = await connection;
-  assert.equal(await api.inspectTrueNasDataset(h, name), null);
-  assert.equal((await api.verifyTrueNasDataset(h, req)).status, 'absent');
-  const input = structuredClone(req),
-    policy = { ...auth };
-  const pending = api.ensureTrueNasDataset(h, input, policy);
-  input.name = 'other/path';
-  input.root.uid = 999;
-  policy.create = false;
-  await assert.rejects(api.inspectTrueNasDataset(h, name));
-  const r = await pending;
-  assert.equal(r.status, 'created-and-verified');
-  assert.equal(r.jobId, 42);
-  assert.equal(r.permissions, 'confirmed');
-  assert.equal(r.creation, 'confirmed');
-  assert.equal(r.peripheryAccess, 'unverified');
-  assert.equal(r.workloadAccess, 'unverified');
-  assert.equal(r.requiredMount.destination, path);
-  const writes = f.mutations();
-  assert.equal(writes.length, 2);
-  assert.deepEqual(writes[0][1], [
-    {
-      name,
-      type: 'FILESYSTEM',
-      create_ancestors: false,
-      share_type: 'GENERIC',
-      inherit_encryption: true,
-      acltype: 'POSIX',
-      aclmode: 'DISCARD',
-      casesensitivity: 'SENSITIVE',
-      compression: 'LZ4',
-      quota: null,
-      recordsize: '128K',
-    },
-  ]);
-  assert.deepEqual(writes[1][1], [
-    { path, ...root, options: { recursive: false, traverse: false, stripacl: false } },
-  ]);
-  h.close();
-  await assert.rejects(api.inspectTrueNasDataset(h, name));
-  const fresh = await f.open();
-  assert.equal((await api.ensureTrueNasDataset(fresh, req, auth)).status, 'existing-compatible');
-  assert.equal((await api.ensureTrueNasDataset(fresh, req, { ...auth, reuse: false })).status, 'conflict');
-  const mismatch = { ...req, root: { ...root, mode: '0700' } };
-  assert.deepEqual((await api.verifyTrueNasDataset(fresh, mismatch)).differences, ['mode']);
-  assert.equal(
-    (await api.verifyTrueNasDataset(fresh, { ...mismatch, existingModes: ['0750'] })).status,
-    'existing-compatible',
-  );
-  assert.equal(f.mutations().length, 2);
-});
+const newEndpoint = 'wss://test.invalid/api/v25.10.5';
+for (const [endpoint, release] of [
+  [profile.endpoint, 'TrueNAS-25.10.8'],
+  [newEndpoint, 'TrueNAS-25.04.2.6'],
+  [newEndpoint, 'TrueNAS-25.10.7'],
+  [newEndpoint, 'TrueNAS-25.10.8.1'],
+]) {
+  test('reject ' + release + ' at ' + endpoint + ' before storage access', async (t) => {
+    const f = fixture(t, { release });
+    await assert.rejects(f.open({ endpoint }), /version check failed/);
+    assert.deepEqual(
+      f.calls.map(([method]) => method),
+      ['auth.login_ex', 'system.version'],
+    );
+    assert.equal(f.closed(), 1);
+  });
+}
+
+for (const [endpoint, release] of [
+  [profile.endpoint, 'TrueNAS-25.04.2.6'],
+  [newEndpoint, 'TrueNAS-25.10.8'],
+]) {
+  test(release + ' snapshot inputs, create once, verify permissions and resume without writes', async (t) => {
+    const f = fixture(t, { release });
+    const roots = [parent],
+      connection = f.open({ roots, endpoint });
+    roots[0] = 'else/where';
+    const h = await connection;
+    assert.equal(await api.inspectTrueNasDataset(h, name), null);
+    assert.equal((await api.verifyTrueNasDataset(h, req)).status, 'absent');
+    const input = structuredClone(req),
+      policy = { ...auth };
+    const pending = api.ensureTrueNasDataset(h, input, policy);
+    input.name = 'other/path';
+    input.root.uid = 999;
+    policy.create = false;
+    await assert.rejects(api.inspectTrueNasDataset(h, name));
+    const r = await pending;
+    assert.equal(r.status, 'created-and-verified');
+    assert.equal(r.jobId, 42);
+    assert.equal(r.permissions, 'confirmed');
+    assert.equal(r.creation, 'confirmed');
+    assert.equal(r.peripheryAccess, 'unverified');
+    assert.equal(r.workloadAccess, 'unverified');
+    assert.equal(r.requiredMount.destination, path);
+    const writes = f.mutations();
+    assert.equal(writes.length, 2);
+    assert.deepEqual(writes[0][1], [
+      {
+        name,
+        type: 'FILESYSTEM',
+        create_ancestors: false,
+        share_type: 'GENERIC',
+        inherit_encryption: true,
+        acltype: 'POSIX',
+        aclmode: 'DISCARD',
+        casesensitivity: 'SENSITIVE',
+        compression: 'LZ4',
+        quota: null,
+        recordsize: '128K',
+      },
+    ]);
+    assert.deepEqual(writes[1][1], [
+      { path, ...root, options: { recursive: false, traverse: false, stripacl: false } },
+    ]);
+    h.close();
+    await assert.rejects(api.inspectTrueNasDataset(h, name));
+    const fresh = await f.open({ endpoint });
+    assert.equal((await api.ensureTrueNasDataset(fresh, req, auth)).status, 'existing-compatible');
+    assert.equal((await api.ensureTrueNasDataset(fresh, req, { ...auth, reuse: false })).status, 'conflict');
+    const mismatch = { ...req, root: { ...root, mode: '0700' } };
+    assert.deepEqual((await api.verifyTrueNasDataset(fresh, mismatch)).differences, ['mode']);
+    assert.equal(
+      (await api.verifyTrueNasDataset(fresh, { ...mismatch, existingModes: ['0750'] })).status,
+      'existing-compatible',
+    );
+    assert.equal(f.mutations().length, 2);
+  });
+}
 test('incomplete read visibility cannot establish absence', async (t) => {
   const f = fixture(t);
   const h = await f.open({ completeVisibilityVerified: false, allowCreate: false, allowSetPerm: false });

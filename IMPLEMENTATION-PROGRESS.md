@@ -1,5 +1,11 @@
 # Komodo Toolkit — implementation progress and change report
 
+## Draft 37 | TrueNAS 25.10.8
+
+Based on the supplied main archive at 73dac9cf17f7cc84729dd5c566a52c621df5dc05. The trusted endpoint selects the exact appliance release. See [the provisioning guide](docs/truenas.md) for the two supported pairs and the 25.10.8 middleware source. The module rejects unsupported paths before authentication and mismatched releases before storage access.
+
+Lint, all 246 tests (48 TrueNAS tests), installed package checks and the JSR publication dry run passed. Simulated provisioning and reuse covered both releases. Live TLS trust, roles, storage visibility and permission jobs still require isolated acceptance. No release was published.
+
 ## Draft 36 | Optional TrueNAS dataset provisioning
 
 Implements the toolkit portion of dataset plan 0.3 on the draft 35 JSR source. See [the setup and acceptance guide](docs/truenas.md). The main implementation plan and existing consumers are unchanged.
