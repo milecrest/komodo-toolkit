@@ -130,7 +130,7 @@ const releases = new Map([
   ['/api/v25.04.2', 'TrueNAS-25.04.2.6'],
   ['/api/v25.10.5', 'TrueNAS-25.10.8'],
 ]);
-function validateProfile(p: TrueNasProfile) {
+function validateProfile(p: TrueNasProfile, managed: boolean) {
   row(p, [
     'endpoint',
     'username',
@@ -167,11 +167,11 @@ function validateProfile(p: TrueNasProfile) {
   requireValid(
     [p.completeVisibilityVerified, p.allowCreate, p.allowSetPerm].every((x) => typeof x === 'boolean') &&
       (!p.allowSetPerm || p.allowCreate) &&
-      (!p.allowCreate || p.completeVisibilityVerified),
+      (!p.allowCreate || p.completeVisibilityVerified || managed),
   );
   return expectedRelease;
 }
-function validateRequest(q: TrueNasRequest, a?: TrueNasAuthorization) {
+function validateRequest(q: TrueNasRequest, a?: ManagedAuthorization, managed = false) {
   row(q, [
     'name',
     'encrypted',
@@ -210,7 +210,8 @@ function validateRequest(q: TrueNasRequest, a?: TrueNasAuthorization) {
         Array.from(q.existingModes).every(mode),
     );
   if (a !== undefined) {
-    const flags = ['reuse', 'create', 'initialize', 'exclusive', 'parentTraversalVerified'];
+    const flags = ['reuse', 'create', 'initialize'];
+    if (!managed) flags.push('exclusive', 'parentTraversalVerified');
     const input = row(a, flags);
     requireValid(flags.every((k) => typeof input[k] === 'boolean') && (!a.initialize || (a.create && q.root)));
   }
@@ -232,6 +233,7 @@ function filter(key: 'id' | 'name', value: string | number) {
   return [match];
 }
 class Denied extends Error {}
+class MissingPath extends Error {}
 class Conflict extends Error {}
 function compatible(ok: unknown, field: string): asserts ok {
   if (!ok) throw new Conflict(field);
@@ -243,7 +245,9 @@ class Session {
   private serial = 0;
   private end: number;
   private timer: ReturnType<typeof setTimeout>;
-  private pending: { resolve: (value: unknown) => void; reject: (reason: Error) => void } | undefined;
+  private pending:
+    | { statPath?: string; resolve: (value: unknown) => void; reject: (reason: Error) => void }
+    | undefined;
   private closed = false;
   busy = false;
   readonly opened: Promise<void>;
@@ -283,6 +287,15 @@ class Session {
             ((data.error === 13 && data.errname === 'EACCES') || (data.error === 1 && data.errname === 'EPERM'))
           ) {
             p.reject(new Denied());
+          } else if (
+            p.statPath &&
+            e.code === -32001 &&
+            e.message === 'Method call error' &&
+            data.error === 2 &&
+            data.errname === 'ENOENT' &&
+            data.reason === '[ENOENT] Path ' + p.statPath + ' not found'
+          ) {
+            p.reject(new MissingPath());
           } else {
             this.close();
             return;
@@ -320,6 +333,7 @@ class Session {
     requireValid(payload.length <= 16384);
     return new Promise((resolve, reject) => {
       this.pending = { resolve, reject };
+      if (method === 'filesystem.stat' && typeof params[0] === 'string') this.pending.statPath = params[0];
       try {
         submitted?.();
         this.socket.send(payload);
@@ -329,15 +343,18 @@ class Session {
     });
   }
   async query(name: string) {
+    const dataset = await this.lookup(name);
+    requireValid(dataset || this.profile.completeVisibilityVerified);
+    return dataset;
+  }
+  // Internal raw lookup. A negative result alone never authorizes a create.
+  async lookup(name: string) {
     const result = await this.call('pool.dataset.query', [
       filter('id', name),
       { extra: { retrieve_children: false, retrieve_user_props: false } },
     ]);
     requireValid(Array.isArray(result) && result.length <= 1);
-    if (!result.length) {
-      requireValid(this.profile.completeVisibilityVerified);
-      return null;
-    }
+    if (!result.length) return null;
     return normalize(result[0], name);
   }
 }
@@ -345,6 +362,13 @@ const sessions = new WeakMap<TrueNasConnection, Session>();
 
 /** Use only from a trusted runtime with verified, non-redirecting native WSS and normal certificate checks. */
 export async function connectTrueNas(profile: TrueNasProfile, apiKey: string): Promise<TrueNasConnection> {
+  return openConnection(profile, apiKey, false);
+}
+async function openConnection(
+  profile: TrueNasProfile,
+  apiKey: string,
+  managed: boolean,
+): Promise<TrueNasConnection> {
   let session: Session | undefined;
   try {
     const p = snapshot(profile);
@@ -354,7 +378,7 @@ export async function connectTrueNas(profile: TrueNasProfile, apiKey: string): P
     };
     if (!runtime.Deno && runtime.process?.versions?.node)
       requireValid(runtime.process.env?.NODE_TLS_REJECT_UNAUTHORIZED !== '0');
-    const expectedRelease = validateProfile(p);
+    const expectedRelease = validateProfile(p, managed);
     requireValid(typeof apiKey === 'string' && /^[!-~]{1,4096}$/.test(apiKey));
     session = new Session(p);
     await session.opened;
@@ -609,14 +633,52 @@ function checkPermissions(r: TrueNasResult, q: TrueNasRequest, existing: boolean
     r.differences.push('mode');
   if (r.differences.length) throw new Conflict('');
 }
+type ManagedAuthorization = Omit<TrueNasAuthorization, 'parentTraversalVerified' | 'exclusive'>;
+interface ManagedChecks {
+  access: (name: string, identity: string) => Promise<void>;
+  pending: () => Promise<boolean>;
+}
+
+// Both pinned API revisions support exact ID and ID-in queries. The second
+// lookup must return the known parent in the same filtered result. Never
+// infer appliance-wide visibility or cache this evidence for another target.
+async function managedLookup(s: Session, parent: TrueNasDataset, name: string) {
+  const exact = await s.lookup(name);
+  const ids = ['id', 'in', [parent.name, name]];
+  const rows = await s.call('pool.dataset.query', [
+    [ids],
+    { extra: { retrieve_children: false, retrieve_user_props: false } },
+  ]);
+  requireValid(Array.isArray(rows) && rows.length === (exact ? 2 : 1));
+  const match = (d: TrueNasDataset) => {
+    const matches = rows.filter((item) => row(item).id === d.name);
+    requireValid(matches.length === 1 && JSON.stringify(normalize(matches[0], d.name)) === JSON.stringify(d));
+  };
+  match(parent);
+  if (exact) {
+    match(exact);
+    return exact;
+  }
+  await empty(s, parent.mountpoint, name.slice(parent.name.length + 1));
+  try {
+    const stat = row(await s.call('filesystem.stat', ['/mnt/' + name]));
+    requireValid(typeof stat.type === 'string');
+  } catch (error) {
+    if (error instanceof MissingPath) return null;
+    throw error;
+  }
+  throw new Conflict('mount path exists');
+}
+
 async function operate(
   handle: TrueNasConnection,
   request: TrueNasRequest,
-  authorization?: TrueNasAuthorization,
+  authorization?: TrueNasAuthorization | ManagedAuthorization,
+  managed?: ManagedChecks,
 ): Promise<TrueNasResult> {
   const q = snapshot(request),
     a = snapshot(authorization);
-  validateRequest(q, a);
+  validateRequest(q, a, !!managed);
   const { name } = q,
     path = '/mnt/' + name;
   const s = acquire(handle, name);
@@ -632,13 +694,37 @@ async function operate(
     workloadAccess: 'unverified',
   };
   try {
-    const existing = await s.query(name);
+    const parentName = name.slice(0, name.lastIndexOf('/'));
+    const readParent = async () => {
+      const parent = await s.query(parentName);
+      compatible(parent, 'parent missing');
+      checkDataset(parent, q, true);
+      const evidence = await rootEvidence(s, parent);
+      compatible((parseInt(evidence.permissions.mode, 8) & 0o022) === 0, 'writable parent');
+      return { parent, evidence };
+    };
+    let preflight: Awaited<ReturnType<typeof readParent>> | undefined;
+    if (managed) {
+      r.stage = 'parent';
+      preflight = await readParent();
+      await managed.access(
+        parentName,
+        JSON.stringify([preflight.parent, preflight.evidence.identity, preflight.evidence.permissions]),
+      );
+      r.stage = 'inspect';
+    }
+    const existing = preflight ? await managedLookup(s, preflight.parent, name) : await s.query(name);
     if (existing) {
       r.dataset = existing;
       if (a) compatible(a.reuse, 'reuse disabled');
       checkDataset(existing, q);
-      r.root = (await rootEvidence(s, existing)).permissions;
+      const existingRoot = await rootEvidence(s, existing);
+      r.root = existingRoot.permissions;
       checkPermissions(r, q, true);
+      if (managed) {
+        r.stage = 'verify';
+        await managed.access(name, JSON.stringify([existing, existingRoot.identity, existingRoot.permissions]));
+      }
       r.stage = 'complete';
       r.status = 'existing-compatible';
       return r;
@@ -649,20 +735,25 @@ async function operate(
     }
     if (
       !s.profile.allowCreate ||
-      !a.exclusive ||
-      !a.parentTraversalVerified ||
+      (!managed && !('parentTraversalVerified' in a && a.parentTraversalVerified && a.exclusive)) ||
       (a.initialize && !s.profile.allowSetPerm)
     )
       throw new Denied();
+    if (managed) {
+      r.stage = 'path';
+      if ((await within(managed.pending, s.profile.timeoutMs)) !== true)
+        blocked('exclusive access and pending checkpoint required');
+    }
     r.stage = 'parent';
-    const parentName = name.slice(0, name.lastIndexOf('/'));
-    const parent = await s.query(parentName);
-    compatible(parent, 'parent missing');
-    checkDataset(parent, q, true);
-    const parentRoot = await rootEvidence(s, parent);
-    compatible((parseInt(parentRoot.permissions.mode, 8) & 0o022) === 0, 'writable parent');
+    const { parent, evidence: parentRoot } = await readParent();
     r.stage = 'path';
-    await empty(s, parent.mountpoint, name.slice(parentName.length + 1));
+    if (managed) {
+      requireValid(preflight && parentRoot.identity === preflight.evidence.identity);
+      await managed.access(parentName, JSON.stringify([parent, parentRoot.identity, parentRoot.permissions]));
+      compatible(!(await managedLookup(s, parent, name)), 'target appeared');
+    } else {
+      await empty(s, parent.mountpoint, name.slice(parentName.length + 1));
+    }
     const payload = {
       name,
       type: 'FILESYSTEM',
@@ -726,10 +817,13 @@ async function operate(
       requireValid((await confirm()) === identity);
     }
     checkPermissions(r, q, false);
+    if (managed) await managed.access(name, JSON.stringify([r.dataset, identity, r.root]));
     r.status = 'created-and-verified';
     r.stage = 'complete';
   } catch (error) {
-    if (error instanceof Denied) {
+    if (managed && error instanceof AccessBlocker) {
+      r.differences.push(error.message);
+    } else if (error instanceof Denied) {
       // A middleware permission error can occur after a partial write.
       r.status = r.creation === 'unknown' || r.permissions === 'unknown' ? 'unverified' : 'failed';
     } else if (error instanceof Conflict && r.creation !== 'unknown') {
@@ -838,6 +932,7 @@ async function verifyPeripheryAcl(
   p: TrueNasAccess,
   connection: TrueNasConnection,
   left: () => number,
+  identities?: ReadonlyMap<string, string>,
 ) {
   const s = sessions.get(connection);
   if (!s || s.busy || s.profile.allowCreate || s.profile.allowSetPerm || p.namespace !== 'periphery')
@@ -869,6 +964,7 @@ async function verifyPeripheryAcl(
   s.busy = true;
   try {
     const before = await walk();
+    const unmatched = new Map(identities);
     let mounted: { dataset: TrueNasDataset; mid: string; dev: string; hostMount: number } | undefined;
     for (const [i, dir] of dirs.entries()) {
       const [actual, dev, ino, uid, gid, mode, mid, fs, source, target, type, ...extra] = before[i]!.split(' ');
@@ -914,6 +1010,11 @@ async function verifyPeripheryAcl(
         )
           blocked('missing, locked, read-only or non-POSIX dataset at ' + dir);
         const evidence = await rootEvidence(s, dataset, dir);
+        if (isRoot && unmatched.has(source)) {
+          if (unmatched.get(source) !== JSON.stringify([dataset, evidence.identity, evidence.permissions]))
+            blocked('dataset changed at ' + dir);
+          unmatched.delete(source);
+        }
         const permissions = evidence.permissions;
         if (
           String(evidence.dev) !== dev ||
@@ -944,6 +1045,7 @@ async function verifyPeripheryAcl(
         );
       }
     }
+    if (unmatched.size) blocked('expected dataset mount missing');
     if (mounted?.dataset.name !== p.name) blocked('exact child mount missing');
     const after = await walk();
     if (after.some((line, i) => line !== before[i])) blocked('Periphery ancestry or mount changed');
@@ -961,6 +1063,15 @@ export async function verifyTrueNasAccess(
   observed: { server: string; daemon: string; namespace: 'periphery' | 'workload' },
   connection?: TrueNasConnection,
 ): Promise<{ namespace: 'periphery' | 'workload'; mount: string; write: 'verified' | 'untested' }> {
+  return checkAccess(runner, expected, observed, connection);
+}
+async function checkAccess(
+  runner: CommandRunner,
+  expected: TrueNasAccess,
+  observed: Parameters<typeof verifyTrueNasAccess>[2],
+  connection?: TrueNasConnection,
+  identities?: ReadonlyMap<string, string>,
+): Promise<Awaited<ReturnType<typeof verifyTrueNasAccess>>> {
   const p = snapshot(expected);
   validName(p.name);
   const path = '/mnt/' + p.name;
@@ -1000,11 +1111,18 @@ export async function verifyTrueNasAccess(
   let stage = 'exact ZFS mount';
   try {
     return await within(async () => {
+      if (identities) {
+        stage = 'Docker daemon identity';
+        const daemon = await command(runner, 'docker', ['info', '--format', '{{.ID}}'], left());
+        if (!/^[A-Za-z0-9:._-]+$/.test(p.daemon) || daemon.trim() !== p.daemon)
+          blocked('Docker daemon identity mismatch');
+        stage = 'exact ZFS mount';
+      }
       await assertMount(runner, path, { source: p.name, target: path, fstype: 'zfs' }, left());
       let boundIdentity = '';
       stage = 'directory and ancestor ACLs';
       if (connection !== undefined) {
-        boundIdentity = await verifyPeripheryAcl(runner, p, connection, left);
+        boundIdentity = await verifyPeripheryAcl(runner, p, connection, left, identities);
       } else {
         const acl = await verifyProtectedPathAcl(runner, {
           path,
@@ -1086,5 +1204,94 @@ printf 'verified\n'`;
     throw new Error(
       probing ? 'Access unverified; inspect possible probe residue' : 'Storage access unverified: ' + stage,
     );
+  }
+}
+
+export interface ManagedTrueNasOperation {
+  authorization: ManagedAuthorization;
+  runner: CommandRunner;
+  expected: Omit<TrueNasAccess, 'name' | 'writeProbe'>;
+  observed: Parameters<typeof verifyTrueNasAccess>[2];
+  /** Called only for a verified missing target. Hold exclusion through completion
+   * and durably record the pending operation before acknowledging it. */
+  beforeCreate?: (name: string) => Promise<{ exclusive: boolean; pending: boolean }>;
+}
+
+type ManagedProfile = Omit<TrueNasProfile, 'completeVisibilityVerified' | 'allowCreate' | 'allowSetPerm'> &
+  Partial<Pick<TrueNasProfile, 'completeVisibilityVerified' | 'allowCreate' | 'allowSetPerm'>>;
+
+export type ManagedTrueNasResult = Omit<TrueNasResult, 'peripheryAccess'> & {
+  peripheryAccess: 'verified' | 'unverified';
+};
+
+/** A trusted caller authorizes one exact request. Never expose a write handle or
+ * persist runtime evidence in the profile. The caller owns durable recovery. */
+export async function provisionTrueNasDataset(
+  profile: ManagedProfile,
+  apiKey: string,
+  request: TrueNasRequest,
+  operation: ManagedTrueNasOperation,
+): Promise<ManagedTrueNasResult> {
+  const p = snapshot(profile);
+  const q = snapshot(request);
+  const { runner, beforeCreate } = operation;
+  const { authorization, expected, observed } = snapshot({
+    authorization: operation.authorization,
+    expected: operation.expected,
+    observed: operation.observed,
+  });
+  requireValid(authorization && q.root && typeof runner === 'function');
+  validateRequest(q, authorization, true);
+  requireValid(
+    Array.isArray(expected.owners) &&
+      expected.owners.includes(q.root.uid) &&
+      (parseInt(q.root.mode, 8) & 0o022) === 0 &&
+      expected.namespace === 'periphery' &&
+      observed.namespace === 'periphery' &&
+      !('writeProbe' in expected) &&
+      !('name' in expected),
+  );
+  for (const key of ['allowCreate', 'allowSetPerm', 'completeVisibilityVerified'] as const)
+    if (key in p) requireValid(typeof p[key] === 'boolean');
+  // Explicit policy denials still win. A legacy visibility assertion is never proof here.
+  requireValid(!authorization.create || (p.allowCreate !== false && typeof beforeCreate === 'function'));
+  requireValid(!authorization.initialize || p.allowSetPerm !== false);
+  const connectionProfile = {
+    ...p,
+    completeVisibilityVerified: false,
+    allowCreate: authorization.create,
+    allowSetPerm: authorization.initialize,
+  };
+  validateProfile(connectionProfile, true);
+  requireValid(p.roots.some((root) => q.name.startsWith(root + '/')));
+  const identities = new Map<string, string>();
+  const handle = await openConnection(connectionProfile, apiKey, true);
+  try {
+    const result = await operate(handle, q, authorization, {
+      pending: async () => {
+        const receipt = await beforeCreate?.(q.name);
+        return receipt?.exclusive === true && receipt.pending === true;
+      },
+      access: async (name, identity) => {
+        if (identities.has(name) && identities.get(name) !== identity)
+          blocked('dataset changed during provisioning');
+        identities.set(name, identity);
+        const read = await connectTrueNas(
+          { ...connectionProfile, allowCreate: false, allowSetPerm: false },
+          apiKey,
+        );
+        try {
+          await checkAccess(runner, { ...expected, name, writeProbe: false }, observed, read, identities);
+        } catch (error) {
+          if (error instanceof AccessBlocker) throw error;
+          blocked('Periphery mount, identity or access check failed for ' + name);
+        } finally {
+          read.close();
+        }
+      },
+    });
+    return { ...result, peripheryAccess: result.stage === 'complete' ? 'verified' : 'unverified' };
+  } finally {
+    handle.close();
   }
 }

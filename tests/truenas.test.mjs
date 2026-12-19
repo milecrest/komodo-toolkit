@@ -74,6 +74,7 @@ function fixture(t, options = {}) {
         return options.release ?? 'TrueNAS-25.04.2.6';
       case 'pool.dataset.query': {
         const n = first[0][2];
+        if (first[0][1] === 'in') return n.filter((id) => id === parent || present).map(dataset);
         return n === parent || present ? [dataset(n)] : [];
       }
       case 'pool.dataset.create':
@@ -134,6 +135,16 @@ function fixture(t, options = {}) {
       if (method === options.hang) return;
       if (method === options.drop) return queueMicrotask(() => this.onclose?.());
       if (method === options.throw) throw Error(fake);
+      if (method === 'filesystem.stat' && params[0] === path && !present && options.missingPath) {
+        const error = {
+          code: -32001,
+          message: 'Method call error',
+          data: { error: 2, errname: 'ENOENT', reason: '[ENOENT] Path ' + path + ' not found' },
+          ...options.missingPath,
+        };
+        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id, error }) }));
+        return;
+      }
       const result = native(method, params);
       const reply = options.hook?.(method, result, params, statCount) ?? result;
       const msg =
@@ -255,7 +266,10 @@ for (const [format, value] of Object.entries({ array: observedRoles, set: { $set
     const f = loginFixture(t, value);
     const h = await f.open({ endpoint: newEndpoint });
     h.close();
-    assert.deepEqual(f.calls.map(([method]) => method), ['auth.login_ex', 'system.version']);
+    assert.deepEqual(
+      f.calls.map(([method]) => method),
+      ['auth.login_ex', 'system.version'],
+    );
   });
 
 const repeated = [...roles, roles[0]];
@@ -871,4 +885,226 @@ test('catalog failure after a requested write reports possible residue and never
     /inspect possible probe residue/,
   );
   assert.equal(probes, 1);
+});
+
+function managedFlow(t, options = {}) {
+  const f = fixture(t, { release: 'TrueNAS-25.10.8', missingPath: {}, ...options });
+  const trusted = {
+    endpoint: newEndpoint,
+    username: profile.username,
+    uid: profile.uid,
+    roots: [parent],
+    approvedRoles: roles,
+    timeoutMs: 3000,
+  };
+  const { name: ignored, writeProbe: ignoredProbe, ...expected } = catalogAccess;
+  const mounts = { parent: catalogRunner(parent), child: catalogRunner() };
+  let current;
+  const checkpoints = [];
+  const operation = {
+    expected,
+    observed: catalogIdentity,
+    authorization: { reuse: true, create: true, initialize: true },
+    runner: async (exe, args, opts) => {
+      if (exe === 'docker') {
+        assert.deepEqual(args, ['info', '--format', '{{.ID}}']);
+        return { code: 0, stdout: 'abc\n', stderr: '' };
+      }
+      if (exe === 'findmnt') current = args.includes(path) ? mounts.child : mounts.parent;
+      return current.runner(exe, args, opts);
+    },
+    beforeCreate: async (target) => {
+      checkpoints.push([target, f.mutations().length]);
+      return { exclusive: true, pending: true };
+    },
+  };
+  const run = (changes = {}, overrides = {}, request = req) =>
+    api.provisionTrueNasDataset({ ...trusted, ...overrides }, fake, request, { ...operation, ...changes });
+  return { f, run, checkpoints, mounts, operation };
+}
+
+test('managed operation creates only the requested child and rechecks actual access on reuse', async (t) => {
+  const { f, run, checkpoints, mounts } = managedFlow(t);
+  const created = await run();
+  assert.equal(created.status, 'created-and-verified');
+  assert.equal(created.peripheryAccess, 'verified');
+  assert.equal(created.workloadAccess, 'unverified');
+  assert.equal(created.permissions, 'confirmed');
+  assert.deepEqual(checkpoints, [[name, 0]]);
+  assert.deepEqual(
+    f.mutations().map(([m, [arg]]) => [m, arg.name ?? arg.path]),
+    [
+      ['pool.dataset.create', name],
+      ['filesystem.setperm', path],
+    ],
+  );
+  assert.equal((await run()).status, 'existing-compatible');
+  assert.equal(f.mutations().length, 2);
+  assert.equal(checkpoints.length, 1);
+  assert.equal(mounts.child.calls.length, 8);
+  assert.ok(!JSON.stringify(mounts).includes(fake));
+  assert.equal(f.closed(), f.calls.filter(([m]) => m === 'auth.login_ex').length);
+});
+
+test('managed read-only operation checks absence without a checkpoint or write', async (t) => {
+  const { f, run } = managedFlow(t);
+  const result = await run({
+    authorization: { reuse: true, create: false, initialize: false },
+    beforeCreate: undefined,
+  });
+  assert.equal(result.status, 'absent');
+  assert.equal(result.peripheryAccess, 'unverified');
+  assert.equal(f.mutations().length, 0);
+});
+
+test('managed grants never override explicit denials or trusted boundaries', async (t) => {
+  const { f, run, operation } = managedFlow(t);
+  await assert.rejects(run({}, { allowCreate: false }));
+  await assert.rejects(run({}, { allowSetPerm: false }));
+  await assert.rejects(run({}, { roots: [parent + '-other'] }));
+  await assert.rejects(run({ beforeCreate: undefined }));
+  await assert.rejects(run({ authorization: { ...operation.authorization, create: false } }));
+  await assert.rejects(run({ authorization: { ...operation.authorization, parentTraversalVerified: true } }));
+  assert.equal(f.calls.length, 0);
+});
+
+for (const [label, options] of [
+  [
+    'hidden parent control',
+    { hook: (m, r, a) => (m === 'pool.dataset.query' && a[0][0][1] === 'in' ? [] : undefined) },
+  ],
+  [
+    'inconsistent child visibility',
+    {
+      hook: (m, r, a) =>
+        m === 'pool.dataset.query' && a[0][0][1] === 'in' ? [...r, dataset(name)] : undefined,
+    },
+  ],
+  [
+    'wrong missing path',
+    { missingPath: { data: { error: 2, errname: 'ENOENT', reason: '[ENOENT] Path /other not found' } } },
+  ],
+  ['existing filesystem object', { missingPath: null }],
+  ['listing denied', { deny: 'filesystem.listdir' }],
+  ['directory collision', { hook: (m) => (m === 'filesystem.listdir' ? [{ name: 'demo' }] : undefined) }],
+  [
+    'parent ACL',
+    {
+      hook: (m, r) => {
+        if (m === 'filesystem.getacl') r.trivial = false;
+      },
+    },
+  ],
+  [
+    'wrong owner',
+    {
+      hook: (m, r) => {
+        if (m === 'filesystem.stat' || m === 'filesystem.getacl') r.uid = 77;
+      },
+    },
+  ],
+  [
+    'read-only parent',
+    {
+      hook: (m, r) => {
+        if (m === 'pool.dataset.query') r[0].readonly.value = 'ON';
+      },
+    },
+  ],
+])
+  test('managed preflight stops before checkpoint on ' + label, async (t) => {
+    const { run, f, checkpoints } = managedFlow(t, options);
+    const result = await run({}, { completeVisibilityVerified: true });
+    assert.ok(['failed', 'unverified', 'conflict'].includes(result.status));
+    assert.equal(result.peripheryAccess, 'unverified');
+    assert.deepEqual(checkpoints, []);
+    assert.equal(f.mutations().length, 0);
+  });
+
+test('managed creation stops on unavailable traversal, missing exclusion or failed checkpoint', async (t) => {
+  const { run, f, mounts } = managedFlow(t);
+  const runner = mounts.parent.runner;
+  mounts.parent.runner = async () => {
+    throw Error(fake);
+  };
+  assert.equal((await run()).status, 'unverified');
+  mounts.parent.runner = runner;
+  for (const beforeCreate of [
+    async () => ({ exclusive: false, pending: true }),
+    async () => ({ exclusive: true, pending: false }),
+    async () => {
+      throw Error(fake);
+    },
+  ]) {
+    const r = await run({ beforeCreate });
+    assert.equal(r.status, 'unverified');
+    assert.ok(!JSON.stringify(r).includes(fake));
+  }
+  assert.equal(f.mutations().length, 0);
+});
+
+test('changed mount after managed authorization blocks create', async (t) => {
+  let changed = false;
+  const { run, f } = managedFlow(t, {
+    hook: (m, r) => {
+      if (changed && m === 'filesystem.stat') r.mount_id = 79;
+    },
+  });
+  const result = await run({
+    beforeCreate: async () => {
+      changed = true;
+      return { exclusive: true, pending: true };
+    },
+  });
+  assert.equal(result.status, 'unverified');
+  assert.equal(f.mutations().length, 0);
+});
+
+test('unverified child access preserves confirmed writes for read-only recovery', async (t) => {
+  const { run, f, mounts } = managedFlow(t);
+  const runner = mounts.child.runner;
+  mounts.child.runner = async () => {
+    throw Error(fake);
+  };
+  const result = await run();
+  assert.equal(result.status, 'unverified');
+  assert.equal(result.creation, 'confirmed');
+  assert.equal(result.permissions, 'confirmed');
+  assert.equal(result.peripheryAccess, 'unverified');
+  mounts.child.runner = runner;
+  const recovered = await run({ authorization: { reuse: true, create: false, initialize: false } });
+  assert.equal(recovered.status, 'existing-compatible');
+  assert.equal(recovered.peripheryAccess, 'verified');
+  assert.equal(f.mutations().length, 2);
+});
+
+test('lost managed creation remains unknown and is never retried', async (t) => {
+  const { run, f, checkpoints } = managedFlow(t, { drop: 'pool.dataset.create' });
+  const result = await run();
+  assert.equal(result.creation, 'unknown');
+  assert.equal(result.status, 'unverified');
+  assert.equal(checkpoints.length, 1);
+  assert.equal(f.mutations().length, 1);
+});
+
+test('managed operation checks the actual daemon and proposed owner before writing', async (t) => {
+  const { run, operation, f, checkpoints } = managedFlow(t);
+  await assert.rejects(run({ expected: { ...operation.expected, owners: [0] } }));
+  const result = await run({ runner: async () => ({ code: 0, stdout: 'wrong\n', stderr: '' }) });
+  assert.equal(result.status, 'unverified');
+  assert.match(result.differences.join(' '), /daemon/);
+  assert.deepEqual(checkpoints, []);
+  assert.equal(f.mutations().length, 0);
+});
+
+test('managed operation without initialization permission never issues a permission job', async (t) => {
+  const { run, f } = managedFlow(t);
+  const result = await run({ authorization: { reuse: true, create: true, initialize: false } });
+  assert.equal(result.creation, 'confirmed');
+  assert.equal(result.status, 'conflict');
+  assert.equal(result.permissions, 'not-submitted');
+  assert.deepEqual(
+    f.mutations().map(([method]) => method),
+    ['pool.dataset.create'],
+  );
 });

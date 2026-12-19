@@ -2,7 +2,7 @@
 
 Standalone, caller-controlled reusable library for integrating applications with Komodo. **Development preview.**
 
-[Optional TrueNAS dataset provisioning](docs/truenas.md) covers credentials, parent datasets, initial permissions and the required storage checks. Isolated acceptance is pending.
+[Optional TrueNAS dataset provisioning](docs/truenas.md) covers credentials, parent datasets, initial permissions and the required storage checks. The managed operation checks the requested dataset at runtime.
 
 [JSR setup and automatic builds](docs/jsr.md) covers the installable `@milecrest/komodo-toolkit` package and its version policy.
 
