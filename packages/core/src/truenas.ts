@@ -86,6 +86,21 @@ function row(value: unknown, keys?: string[]): Row {
   if (keys) requireValid(Object.keys(value).every((k) => keys.includes(k)));
   return value as Row;
 }
+// auth.login_ex can encode privilege.roles as a JSON array or a TrueNAS set.
+function parseLoginRoles(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    const wrapper = row(value, ['$set']);
+    requireValid(Object.hasOwn(wrapper, '$set'));
+    value = wrapper.$set;
+  }
+  requireValid(
+    Array.isArray(value) &&
+      value.length > 0 &&
+      value.every((role) => typeof role === 'string' && /^[A-Z0-9_]+$/.test(role) && role !== 'FULL_ADMIN') &&
+      new Set(value).size === value.length,
+  );
+  return value;
+}
 function id(n: unknown): n is number {
   return Number.isSafeInteger(n) && Number(n) >= 0 && Number(n) < 2147483647;
 }
@@ -355,11 +370,10 @@ export async function connectTrueNas(profile: TrueNasProfile, apiKey: string): P
     );
     requireValid(auth.response_type === 'SUCCESS');
     const user = row(auth.user_info);
-    const roles = row(user.privilege).roles;
+    const roles = parseLoginRoles(row(user.privilege).roles);
     requireValid(
       user.pw_name === p.username &&
         user.pw_uid === p.uid &&
-        Array.isArray(roles) &&
         roles.length === p.approvedRoles.length &&
         roles.every((r) => p.approvedRoles.includes(r)) &&
         p.approvedRoles.every((r) => roles.includes(r)) &&

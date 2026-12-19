@@ -240,6 +240,55 @@ test('only descendants, known fields, typed values and authorized operations', a
   assert.equal(f.mutations().length, 0);
 });
 const newEndpoint = 'wss://test.invalid/api/v25.10.5';
+function loginFixture(t, responseRoles) {
+  return fixture(t, {
+    release: 'TrueNAS-25.10.8',
+    hook: (method, response) => {
+      if (method === 'auth.login_ex') response.user_info.privilege.roles = responseRoles;
+    },
+  });
+}
+
+const observedRoles = ['FILESYSTEM_ATTRS_WRITE', 'FILESYSTEM_ATTRS_READ', 'DATASET_WRITE', 'DATASET_READ'];
+for (const [format, value] of Object.entries({ array: observedRoles, set: { $set: observedRoles } }))
+  test('25.10.8 accepts exact reordered login roles as ' + format, async (t) => {
+    const f = loginFixture(t, value);
+    const h = await f.open({ endpoint: newEndpoint });
+    h.close();
+    assert.deepEqual(f.calls.map(([method]) => method), ['auth.login_ex', 'system.version']);
+  });
+
+const repeated = [...roles, roles[0]];
+const withoutCreate = roles.filter((role) => role !== 'DATASET_WRITE');
+const withoutSetPerm = roles.filter((role) => role !== 'FILESYSTEM_ATTRS_WRITE');
+for (const [reason, value, approvedRoles = roles] of [
+  ['missing roles', undefined],
+  ['null roles', null],
+  ['empty wrapper', {}],
+  ['wrong wrapper', { set: roles }],
+  ['extra wrapper field', { $set: roles, extra: false }],
+  ['nested wrapper', { $set: { $set: roles } }],
+  ['null set', { $set: null }],
+  ['string set', { $set: roles.join(',') }],
+  ['empty set', { $set: [] }],
+  ['non-string member', { $set: [roles.slice(0, 1), ...roles.slice(1)] }],
+  ['malformed name', { $set: [' DATASET_READ', ...roles.slice(1)] }],
+  ['duplicate array', repeated, repeated],
+  ['duplicate set', { $set: repeated }, repeated],
+  ['unexpected extra role', { $set: [...roles, 'DATASET_DELETE'] }],
+  ['unexpected replacement', { $set: [...roles.slice(0, 3), 'DATASET_DELETE'] }],
+  ['administrator', { $set: [...roles, 'FULL_ADMIN'] }],
+  ['missing approved role', { $set: withoutSetPerm }],
+  ['missing create authority', { $set: withoutCreate }, withoutCreate],
+  ['missing permission authority', { $set: withoutSetPerm }, withoutSetPerm],
+])
+  test('login rejects ' + reason + ' before further RPCs', async (t) => {
+    const f = loginFixture(t, value);
+    await assert.rejects(f.open({ endpoint: newEndpoint, approvedRoles }), /authentication/);
+    assert.deepEqual(f.calls, [['auth.login_ex', null]]);
+    assert.equal(f.closed(), 1);
+  });
+
 for (const [endpoint, release] of [
   [profile.endpoint, 'TrueNAS-25.10.8'],
   [newEndpoint, 'TrueNAS-25.04.2.6'],
