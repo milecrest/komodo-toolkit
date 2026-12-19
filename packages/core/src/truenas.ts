@@ -471,6 +471,9 @@ function checkDataset(d: TrueNasDataset, q: TrueNasRequest, parent = false) {
   if ('quotaBytes' in q) compatible(d.quotaBytes === q.quotaBytes, 'quotaBytes');
   if (q.recordSize) compatible(d.recordBytes === (q.recordSize === '1M' ? 1048576 : 131072), 'recordSize');
 }
+function positiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
 async function rootEvidence(s: Session, d: TrueNasDataset, path = d.mountpoint) {
   const stat = row(await s.call('filesystem.stat', [path]));
   compatible(
@@ -502,7 +505,9 @@ async function rootEvidence(s: Session, d: TrueNasDataset, path = d.mountpoint) 
   requireValid(
     typeof mount.fsid === 'string' &&
       mount.fsid.length > 0 &&
-      [stat.dev, stat.inode, stat.mount_id].every((n) => Number.isSafeInteger(n) && Number(n) > 0),
+      positiveInteger(stat.dev) &&
+      positiveInteger(stat.inode) &&
+      positiveInteger(stat.mount_id),
   );
   const acl = row(await s.call('filesystem.getacl', [path, true, false]));
   compatible(
@@ -885,7 +890,7 @@ async function verifyPeripheryAcl(
       try {
         left();
         const isRoot = target === dir;
-        const dataset: TrueNasDataset | undefined = isRoot ? await s.query(source) : mounted?.dataset;
+        const dataset: TrueNasDataset | null | undefined = isRoot ? await s.query(source) : mounted?.dataset;
         if (
           !dataset ||
           dataset.name !== source ||
