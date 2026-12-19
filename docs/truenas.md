@@ -63,9 +63,31 @@ Provide endpoint, username, uid, roots, approvedRoles, completeVisibilityVerifie
 ## Phase B — verify access before deployment
 
 1. From the running Periphery namespace verify each exact child mount. A parent bind may miss later ZFS mounts or expose the underlying directory. If needed add the returned requiredMount source and destination as identical writable host paths in the catalog and have the operator recreate or restart the app. Stop the current Action before that interruption. No catalog changes are automated.
-2. Start a fresh invocation. Revalidate approved configuration, identity and every dataset in read-only mode. Resolve the actual server and daemon independently. Call verifyTrueNasAccess(runner, expected, observed) with a bounded trusted CommandRunner executing as the real identity in the selected namespace. Supply observed server, daemon and namespace from that selection. Matching strings alone cannot prove the runner location.
-3. Expected fields are name, server, daemon, namespace (periphery or workload), uid, gid, groups in id -G order, normalized uidMap and gidMap from /proc/self with single spaces between columns and newlines between rows, trusted path owners, timeoutMs and writeProbe. Check the actual canonical mount, ZFS source, writable flags, identity, ancestor ACLs and traversal. The runner needs the toolkit host-check utilities including findmnt, getfacl and read-only ZFS inspection. Missing evidence blocks acceptance. Only enable the temporary write/read/remove probe with approval and exclusive access. Inspect possible residue after interruption. An untested write requires independent proof.
+2. Start a fresh invocation. Revalidate approved configuration, identity and every dataset in read-only mode. Resolve the actual server and daemon independently. Use the verification call below with a bounded trusted CommandRunner executing as the real identity in the selected namespace. Supply observed server, daemon and namespace from that selection. Matching strings alone cannot prove the runner location.
+3. Expected fields are name, server, daemon, namespace (periphery or workload), uid, gid, groups in id -G order, normalized uidMap and gidMap from /proc/self with single spaces between columns and newlines between rows, trusted path owners, timeoutMs and writeProbe. Check the actual canonical mount, ZFS source, writable flags, identity, ancestor ACLs and traversal. Missing evidence blocks acceptance. Only enable the temporary write/read/remove probe with approval and exclusive access. Inspect possible residue after interruption. An untested write requires independent proof.
 4. Separately verify every workload's actual bind destination, user mappings, access to required subdirectories and intended read/write operations. Use application-specific checks for different paths, read-only workloads or minimal containers. Never grant a workload administrative tools or the API key to perform checks. Host API success always leaves both namespace results unverified.
+
+### Catalog Periphery consumer adjustment
+
+Upgrade the pinned toolkit package, update the lock and regenerate any bundled Actions. The original three-argument call continues to use local getfacl and ZFS tools. For catalog Periphery, add a fourth argument to both the mounted parent preflight and the exact child check. Open the read-only connection before each check in Core, using the existing trusted profile and key. Close it in a finally block. Keep the parent check before any mutation and perform the child check after creation or reuse, including after a restart. Preserve the separate Docker and workload checks.
+
+```ts
+const readOnly = await connectTrueNas(
+  { ...profile.connection, allowCreate: false, allowSetPerm: false }, key
+);
+try {
+  await verifyTrueNasAccess(runner, expected, observed, readOnly);
+} finally {
+  readOnly.close();
+}
+```
+
+Only the access check can inspect the configured parent itself this way. The existing dataset operations remain descendant-only. The connection stays in Core. No API key or RPC payload crosses the command runner. Use a dedicated idle connection, a bounded runner, and a timeout sufficient for both directory walks and all API reads. Keep the toolkit's sanitized blocker visible.
+
+- Periphery inspects every component from / to the requested dataset. It checks canonical directories, trusted owners, modes and traversal, then repeats the walk and checks the target again before access. It retains the native UID, GID, group, mapping, exact ZFS mount and writable access checks.
+- Within approved storage, Core queries ZFS properties and filesystem.stat, statfs and getacl. Every observed ZFS directory must match the API by source, mount destination, device, inode, owner, group and mode with a trivial POSIX ACL. Mount IDs are checked within each namespace. A hidden child, out-of-scope ZFS ancestor, unsupported mount, ACL discrepancy or changed path stops verification.
+- For container-local ancestors such as / and /mnt, the Debian Periphery runner uses its existing /usr/bin/perl on Linux amd64 or arm64 to read the access and default POSIX ACL attributes with lgetxattr. Both reads must explicitly report absent attributes. An ACL blocks access. Missing Perl, unsupported filesystems, denied reads and other inconclusive results block verification. Do not bypass a local_acl_unavailable result. Check the reported directory and the actual runtime.
+- The host API and a utility container with Docker host binds cannot establish ACLs for Periphery's private root filesystem. The toolkit starts no helper for these paths. It requires no image change, host device, extra mount or credential forwarding. The read-only path creates no probe files. An explicitly requested write probe cleans up its own identity-checked file on success, errors and catchable termination. After forced termination or an identity change, inspect possible residue manually.
 
 ## Isolated acceptance record
 

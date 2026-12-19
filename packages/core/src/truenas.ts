@@ -471,13 +471,12 @@ function checkDataset(d: TrueNasDataset, q: TrueNasRequest, parent = false) {
   if ('quotaBytes' in q) compatible(d.quotaBytes === q.quotaBytes, 'quotaBytes');
   if (q.recordSize) compatible(d.recordBytes === (q.recordSize === '1M' ? 1048576 : 131072), 'recordSize');
 }
-async function rootEvidence(s: Session, d: TrueNasDataset) {
-  const path = d.mountpoint;
+async function rootEvidence(s: Session, d: TrueNasDataset, path = d.mountpoint) {
   const stat = row(await s.call('filesystem.stat', [path]));
   compatible(
     stat.type === 'DIRECTORY' &&
       stat.realpath === path &&
-      stat.is_mountpoint === true &&
+      stat.is_mountpoint === (path === d.mountpoint) &&
       stat.is_ctldir === false,
     'mount',
   );
@@ -493,7 +492,7 @@ async function rootEvidence(s: Session, d: TrueNasDataset) {
   const mount = row(await s.call('filesystem.statfs', [path]));
   compatible(
     mount.source === d.name &&
-      mount.dest === path &&
+      mount.dest === d.mountpoint &&
       mount.fstype === 'zfs' &&
       Array.isArray(mount.flags) &&
       mount.flags.includes('RW') &&
@@ -532,6 +531,7 @@ async function rootEvidence(s: Session, d: TrueNasDataset) {
   }
   return {
     dev: stat.dev,
+    inode: stat.inode,
     mountId: stat.mount_id,
     identity: JSON.stringify([
       d.name,
@@ -753,10 +753,194 @@ export interface TrueNasAccess {
   timeoutMs: number;
   writeProbe: boolean;
 }
+// The host's / and /mnt need not be Periphery's directories. Query both Linux POSIX
+// ACL attributes in the running namespace. Debian's perl-base supplies syscall.
+// Use only the native 64-bit Linux ABIs shipped by Komodo 2.3.4. Require ENODATA
+// for both names. Unsupported filesystems and permission errors are inconclusive.
+const localAcl = String.raw`
+use Config;
+use Errno qw(ENODATA);
+exit 2 unless $^O eq "linux" && $Config{ptrsize} == 8;
+my $arch = $Config{archname};
+my $nr = $arch =~ /^x86_64-linux-/ ? 192 : $arch =~ /^aarch64-linux-/ ? 9 : 0;
+exit 2 unless $nr;
+my ($path) = (shift =~ m{\A(/[A-Za-z0-9_./-]*)\z});
+exit 2 unless defined $path;
+for my $suffix (qw(access default)) {
+  my $attr = "system.posix_acl_" . $suffix;
+  my $rc = syscall($nr, $path, $attr, 0, 0);
+  exit 1 if $rc >= 0;
+  exit 2 unless $! == ENODATA;
+}
+print "clear\n";
+`;
+
+// Emit one ordered row per directory. Paths come from the validated request,
+// never from the API. Local mount IDs are meaningful only within this namespace.
+const namespaceWalk = String.raw`set -eu
+export LC_ALL=C
+owners=$1
+shift
+for f do
+  fail() { printf 'blocked %s %s\n' "$f" "$1"; exit 0; }
+  [ -d "$f" ] && [ ! -L "$f" ] && [ -x "$f" ] && [ "$(realpath -e -- "$f")" = "$f" ] || fail traversal
+  meta=$(stat -c '%d %i %u %g %a' -- "$f") || fail stat
+  owner=$(stat -c %u -- "$f") || fail stat
+  case " $owners " in *" $owner "*) ;; *) fail owner;; esac
+  mode=$(stat -c %a -- "$f") || fail stat
+  [ "$((0$mode & 022))" -eq 0 ] || fail writable
+  fs=$(stat -f -c %T -- "$f") || fail filesystem
+  mid=$(findmnt -rn -T "$f" -o ID) || fail mount
+  case "$fs" in
+    zfs)
+      origin=$(findmnt -rn -T "$f" -o SOURCE,TARGET,FSTYPE) || fail mount
+      ;;
+    overlayfs|tmpfs|ext2/ext3|xfs|btrfs)
+      [ -x /usr/bin/perl ] || fail local_acl_unavailable
+      result=$(/usr/bin/perl -T -e '${localAcl}' -- "$f" 2>/dev/null) || {
+        case "$?" in 1) fail extended_acl;; *) fail local_acl_unavailable;; esac
+      }
+      [ "$result" = clear ] || fail local_acl_unavailable
+      origin=local
+      ;;
+    *) fail filesystem;;
+  esac
+  [ "$(stat -c '%d %i %u %g %a' -- "$f")" = "$meta" ] || fail changed
+  printf '%s %s %s %s %s\n' "$f" "$meta" "$mid" "$fs" "$origin"
+done`;
+
+class AccessBlocker extends Error {}
+function blocked(reason: string): never {
+  throw new AccessBlocker('Storage access unverified: ' + reason);
+}
+
+async function verifyPeripheryAcl(
+  runner: CommandRunner,
+  p: TrueNasAccess,
+  connection: TrueNasConnection,
+  left: () => number,
+) {
+  const s = sessions.get(connection);
+  if (!s || s.busy || s.profile.allowCreate || s.profile.allowSetPerm || p.namespace !== 'periphery')
+    blocked('a free read-only TrueNAS connection for Periphery is required');
+  const root = s.profile.roots.find((r) => p.name === r || p.name.startsWith(r + '/'));
+  if (!root) blocked('dataset outside approved roots');
+  const dirs = ['/', '/mnt'];
+  for (const segment of p.name.split('/')) dirs.push(dirs[dirs.length - 1] + '/' + segment);
+  const walk = async () => {
+    const result = await runner('sh', ['-c', namespaceWalk, 'sh', p.owners.join(' '), ...dirs], {
+      timeoutMs: left(),
+    });
+    if (result?.code !== 0 || result.stderr !== '' || typeof result.stdout !== 'string')
+      blocked('Periphery ancestry command failed');
+    const rows = result.stdout.split('\n');
+    if (rows.pop() !== '') blocked('incomplete Periphery ancestry');
+    const failure = rows.at(-1)?.split(' ');
+    if (
+      failure?.[0] === 'blocked' &&
+      failure[1] === dirs[rows.length - 1] &&
+      /^(traversal|stat|owner|writable|filesystem|mount|extended_acl|local_acl_unavailable|changed)$/.test(
+        failure[2] ?? '',
+      )
+    )
+      blocked(failure[2] + ' at ' + failure[1]);
+    if (rows.length !== dirs.length) blocked('incomplete Periphery ancestry');
+    return rows;
+  };
+  s.busy = true;
+  try {
+    const before = await walk();
+    let mounted: { dataset: TrueNasDataset; mid: string; dev: string; hostMount: number } | undefined;
+    for (const [i, dir] of dirs.entries()) {
+      const [actual, dev, ino, uid, gid, mode, mid, fs, source, target, type, ...extra] = before[i]!.split(' ');
+      if (
+        actual !== dir ||
+        ![dev, ino, uid, gid, mid].every((v) => /^\d+$/.test(v ?? '')) ||
+        !mode ||
+        !/^[0-7]{1,4}$/.test(mode) ||
+        parseInt(mode, 8) & 0o022 ||
+        !p.owners.includes(Number(uid)) ||
+        extra.length
+      )
+        blocked('invalid directory metadata at ' + dir);
+      if (fs !== 'zfs') {
+        if (
+          mounted ||
+          i === dirs.length - 1 ||
+          source !== 'local' ||
+          target !== undefined ||
+          !['overlayfs', 'tmpfs', 'ext2/ext3', 'xfs', 'btrfs'].includes(fs ?? '')
+        )
+          blocked('unexpected local filesystem at ' + dir);
+        continue;
+      }
+      if (
+        !source ||
+        (source !== root && !source.startsWith(root + '/')) ||
+        target !== '/mnt/' + source ||
+        type !== 'zfs' ||
+        (target !== dir && !dir.startsWith(target + '/'))
+      )
+        blocked('ZFS source, target or approved scope mismatch at ' + dir);
+      try {
+        left();
+        const isRoot = target === dir;
+        const dataset: TrueNasDataset | undefined = isRoot ? await s.query(source) : mounted?.dataset;
+        if (
+          !dataset ||
+          dataset.name !== source ||
+          dataset.locked ||
+          dataset.readonly ||
+          dataset.aclType !== 'POSIX'
+        )
+          blocked('missing, locked, read-only or non-POSIX dataset at ' + dir);
+        const evidence = await rootEvidence(s, dataset, dir);
+        const permissions = evidence.permissions;
+        if (
+          String(evidence.dev) !== dev ||
+          String(evidence.inode) !== ino ||
+          String(permissions.uid) !== uid ||
+          String(permissions.gid) !== gid ||
+          parseInt(permissions.mode, 8) !== parseInt(mode, 8)
+        )
+          blocked('TrueNAS and Periphery directory identity mismatch at ' + dir);
+        if (isRoot) {
+          if (mounted && (mid === mounted.mid || dev === mounted.dev || evidence.mountId === mounted.hostMount))
+            blocked('indistinguishable child mount at ' + dir);
+          mounted = { dataset, mid: mid!, dev: dev!, hostMount: evidence.mountId };
+        } else if (
+          !mounted ||
+          mid !== mounted.mid ||
+          dev !== mounted.dev ||
+          evidence.mountId !== mounted.hostMount
+        ) {
+          blocked('unexpected mount boundary at ' + dir);
+        }
+      } catch (error) {
+        if (error instanceof AccessBlocker) throw error;
+        blocked(
+          (error instanceof Conflict ? error.message : 'TrueNAS dataset, mount or ACL evidence unavailable') +
+            ' at ' +
+            dir,
+        );
+      }
+    }
+    if (mounted?.dataset.name !== p.name) blocked('exact child mount missing');
+    const after = await walk();
+    if (after.some((line, i) => line !== before[i])) blocked('Periphery ancestry or mount changed');
+    return after[after.length - 1]!.split(' ').slice(1, 7).join(' ');
+  } finally {
+    s.busy = false;
+  }
+}
+
+/** For catalog Periphery pass a dedicated read-only Core connection. The three-argument
+ * form continues to require local getfacl and ZFS tools in the selected namespace. */
 export async function verifyTrueNasAccess(
   runner: CommandRunner,
   expected: TrueNasAccess,
   observed: { server: string; daemon: string; namespace: 'periphery' | 'workload' },
+  connection?: TrueNasConnection,
 ): Promise<{ namespace: 'periphery' | 'workload'; mount: string; write: 'verified' | 'untested' }> {
   const p = snapshot(expected);
   validName(p.name);
@@ -794,17 +978,25 @@ export async function verifyTrueNasAccess(
     return ms;
   };
   let probing = false;
+  let stage = 'exact ZFS mount';
   try {
     return await within(async () => {
       await assertMount(runner, path, { source: p.name, target: path, fstype: 'zfs' }, left());
-      const acl = await verifyProtectedPathAcl(runner, {
-        path,
-        kind: 'directory',
-        owners: p.owners,
-        filesystems: ['zfs', 'overlayfs', 'tmpfs', 'ext2/ext3', 'xfs', 'btrfs'],
-        timeoutMs: left(),
-      });
-      requireValid(acl.runnerUid === p.uid && acl.state === 'present');
+      let boundIdentity = '';
+      stage = 'directory and ancestor ACLs';
+      if (connection !== undefined) {
+        boundIdentity = await verifyPeripheryAcl(runner, p, connection, left);
+      } else {
+        const acl = await verifyProtectedPathAcl(runner, {
+          path,
+          kind: 'directory',
+          owners: p.owners,
+          filesystems: ['zfs', 'overlayfs', 'tmpfs', 'ext2/ext3', 'xfs', 'btrfs'],
+          timeoutMs: left(),
+        });
+        requireValid(acl.runnerUid === p.uid && acl.state === 'present');
+      }
+      stage = 'runner identity, mappings, mount or access';
       const check = String.raw`set -eu
 p=$1
 [ "$(id -u)" = "$2" ] && [ "$(id -g)" = "$3" ] || exit 1
@@ -815,20 +1007,30 @@ p=$1
 [ "$(findmnt -rn -M "$p" -o SOURCE,FSTYPE)" = "$7 zfs" ] || exit 1
 flags=$(findmnt -rn -M "$p" -o OPTIONS)
 case ",$flags," in *,ro,*) exit 1;; *,rw,*) ;; *) exit 1;; esac
+if [ -n "$9" ]; then
+  meta=$(stat -c '%d %i %u %g %a' -- "$p")
+  mid=$(findmnt -rn -M "$p" -o ID)
+  [ "$meta $mid" = "$9" ] || exit 1
+fi
 if [ "$8" = yes ]; then
   umask 077
-  tmp=$(mktemp -- "$p/.toolkit-probe.XXXXXXXXXX")
-  identity=$(stat -c '%d:%i:%h' -- "$tmp")
-  [ ! -L "$tmp" ] && [ -f "$tmp" ] && [ "$(stat -c '%h' -- "$tmp")" = 1 ] || exit 1
+  tmp=
+  identity=
   cleanup() {
+    [ -n "$tmp" ] && [ -n "$identity" ] || return 1
     [ ! -L "$tmp" ] && [ "$(stat -c '%d:%i:%h' -- "$tmp")" = "$identity" ] || return 1
     rm -- "$tmp"
   }
   trap cleanup EXIT
+  trap 'exit 1' HUP INT TERM
+  tmp=$(mktemp -- "$p/.toolkit-probe.XXXXXXXXXX")
+  initial=$(stat -c '%d:%i:%h' -- "$tmp")
+  [ ! -L "$tmp" ] && [ -f "$tmp" ] && [ "$(stat -c '%h' -- "$tmp")" = 1 ] || exit 1
+  identity=$initial
   printf '%s' "$identity" > "$tmp"
   [ "$(cat -- "$tmp")" = "$identity" ] || exit 1
-  trap - EXIT
   cleanup
+  trap - EXIT HUP INT TERM
 fi
 printf 'verified\n'`;
       const args = [
@@ -843,6 +1045,7 @@ printf 'verified\n'`;
         p.gidMap,
         p.name,
         p.writeProbe ? 'yes' : 'no',
+        boundIdentity,
       ];
       const remaining = left();
       probing = p.writeProbe;
@@ -853,9 +1056,16 @@ printf 'verified\n'`;
         write: p.writeProbe ? ('verified' as const) : ('untested' as const),
       };
     }, left());
-  } catch {
+  } catch (error) {
+    if (error instanceof AccessBlocker) throw error;
+    if (
+      !connection &&
+      error instanceof Error &&
+      /^ACL verification failed: acl_(getfacl_missing|zfs_tools)$/.test(error.message)
+    )
+      blocked('local ACL tools missing; catalog Periphery requires a read-only TrueNAS connection');
     throw new Error(
-      probing ? 'Access unverified; inspect possible probe residue' : 'Storage access unverified',
+      probing ? 'Access unverified; inspect possible probe residue' : 'Storage access unverified: ' + stage,
     );
   }
 }

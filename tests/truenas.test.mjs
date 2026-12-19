@@ -1,4 +1,8 @@
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import * as api from '../packages/core/dist/truenas.js';
 import * as main from '../packages/core/dist/index.js';
@@ -476,7 +480,7 @@ test('namespace evidence, read-only check, explicit probe, missing tools and mis
       };
     if (args[1].includes('TOOLKIT_ACL_OK'))
       return { code: 0, stderr: '', stdout: 'TOOLKIT_ACL_OK=21:present\n' };
-    probe = args.at(-1);
+    probe = args[10];
     return { code: 0, stderr: '', stdout: 'verified\n' };
   };
   assert.equal((await api.verifyTrueNasAccess(runner, options, identity)).write, 'untested');
@@ -581,4 +585,241 @@ test('permission polling verifies delayed completion', async (t) => {
   assert.equal(result.status, 'created-and-verified');
   assert.equal(count, 2);
   assert.equal(f.mutations().length, 2);
+});
+
+const catalogIdentity = { namespace: 'periphery', server: 'one', daemon: 'abc' };
+const catalogAccess = {
+  ...catalogIdentity,
+  name,
+  uid: 0,
+  gid: 0,
+  groups: [0, 568, 999],
+  uidMap: '0 0 4294967295',
+  gidMap: '0 0 4294967295',
+  owners: [0, root.uid],
+  timeoutMs: 3000,
+  writeProbe: false,
+};
+const readOnly = { allowCreate: false, allowSetPerm: false };
+
+function catalogRunner(datasetName = name, edit = () => {}) {
+  const calls = [];
+  let walks = 0;
+  const target = '/mnt/' + datasetName;
+  const runner = async (exe, args) => {
+    calls.push([exe, ...args]);
+    const ok = (stdout) => ({ code: 0, stderr: '', stdout });
+    if (exe === 'findmnt')
+      return ok(JSON.stringify({ filesystems: [{ source: datasetName, target, fstype: 'zfs' }] }));
+    assert.equal(exe, 'sh');
+    assert.doesNotMatch(args[1], /getfacl|zfs get|docker|synthetic-canary/);
+    if (args[1].includes('system.posix_acl_')) {
+      const rows = args.slice(4).map((dir) => {
+        if (dir === '/mnt/' + parent) return dir + ' 2 34 0 0 700 120 zfs ' + parent + ' ' + dir + ' zfs';
+        if (dir === path) return dir + ' 3 34 99 44 750 130 zfs ' + name + ' ' + dir + ' zfs';
+        return dir + ' 1 1 0 0 755 42 overlayfs local';
+      });
+      edit(rows, ++walks);
+      return ok(rows.join('\n') + '\n');
+    }
+    assert.match(args[1], /proc\/self\/gid_map/);
+    assert.equal(args[6], '0 568 999');
+    assert.equal(args[11], datasetName === parent ? '2 34 0 0 700 120' : '3 34 99 44 750 130');
+    return ok('verified\n');
+  };
+  return { runner, calls };
+}
+
+test('catalog Periphery binds parent and child evidence to the actual namespace without local ZFS tools', async (t) => {
+  const f = fixture(t, { present: true, release: 'TrueNAS-25.10.8' });
+  const h = await f.open({ ...readOnly, endpoint: newEndpoint });
+  for (const dataset of [parent, name]) {
+    const { runner, calls } = catalogRunner(dataset);
+    const result = await api.verifyTrueNasAccess(
+      runner,
+      { ...catalogAccess, name: dataset },
+      catalogIdentity,
+      h,
+    );
+    assert.equal(result.write, 'untested');
+    assert.equal(calls.length, 4);
+    assert.ok(!JSON.stringify(calls).includes(fake));
+  }
+  assert.deepEqual(
+    f.calls.filter(([m]) => m === 'filesystem.getacl').map(([, a]) => a[0]),
+    ['/mnt/' + parent, '/mnt/' + parent, path],
+  );
+  assert.equal(f.mutations().length, 0);
+  await assert.rejects(api.inspectTrueNasDataset(h, parent));
+});
+
+for (const [reason, edit] of [
+  [
+    'identity mismatch',
+    (rows) => {
+      rows[5] = rows[5].replace(' 3 34 ', ' 2 34 ');
+    },
+  ],
+  [
+    'identity mismatch',
+    (rows) => {
+      rows[4] = rows[4].replace(' 2 34 ', ' 2 35 ');
+    },
+  ],
+  [
+    'source',
+    (rows) => {
+      rows[5] = rows[5].replace('zfs ' + name, 'zfs other/tree');
+    },
+  ],
+  [
+    'indistinguishable',
+    (rows) => {
+      rows[5] = rows[5].replace(' 130 ', ' 120 ');
+    },
+  ],
+  [
+    'changed',
+    (rows, n) => {
+      if (n === 2) rows[1] = rows[1].replace(' 42 ', ' 43 ');
+    },
+  ],
+  ['local_acl_unavailable', (rows) => rows.splice(1, 5, 'blocked /mnt local_acl_unavailable')],
+  ['extended_acl', (rows) => rows.splice(0, 6, 'blocked / extended_acl')],
+  [
+    'invalid directory metadata',
+    (rows) => {
+      rows[2] = rows[2].replace(' 755 ', ' 777 ');
+    },
+  ],
+  ['incomplete', (rows) => rows.splice(2, 1)],
+])
+  test('catalog rejects ' + reason + ' before probing', async (t) => {
+    const f = fixture(t, { present: true });
+    const { runner, calls } = catalogRunner(name, edit);
+    await assert.rejects(
+      api.verifyTrueNasAccess(
+        runner,
+        { ...catalogAccess, writeProbe: true },
+        catalogIdentity,
+        await f.open(readOnly),
+      ),
+      new RegExp(reason),
+    );
+    assert.ok(!calls.some((c) => c[2]?.includes('mktemp')));
+    assert.equal(f.mutations().length, 0);
+  });
+
+test('catalog does not fall back on default ancestor ACL, unavailable API, or unapproved connection', async (t) => {
+  let deny = false;
+  const f = fixture(t, {
+    present: true,
+    hook: (m, r, p) => {
+      if (m === 'filesystem.getacl' && p[0] === '/mnt/' + parent) {
+        if (deny) return {};
+        r.acl[0].default = true;
+      }
+    },
+  });
+  const { runner } = catalogRunner();
+  const check = (h) => api.verifyTrueNasAccess(runner, catalogAccess, catalogIdentity, h);
+  await assert.rejects(check(await f.open()), /read-only/);
+  await assert.rejects(check(await f.open({ ...readOnly, roots: [parent + '-other'] })), /approved roots/);
+  const h = await f.open(readOnly);
+  await assert.rejects(check(h), /default ACL/);
+  deny = true;
+  await assert.rejects(check(h), /root ACL/);
+  h.close();
+  await assert.rejects(check(h), /read-only/);
+  assert.equal(f.mutations().length, 0);
+});
+
+test('catalog local ancestor reader checks real Linux default and access ACLs in the runner namespace', async (t) => {
+  const f = fixture(t, { present: true });
+  const { runner, calls } = catalogRunner();
+  await api.verifyTrueNasAccess(runner, catalogAccess, catalogIdentity, await f.open(readOnly));
+  const script = calls[1][2];
+  const dir = mkdtempSync(join(tmpdir(), 'toolkit-acl-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const read = () => {
+    const r = spawnSync('sh', ['-c', script, 'sh', String(process.getuid()), dir], {
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  assert.match(read(), / local\n$/);
+  for (const kind of ['default', 'access']) {
+    const r = spawnSync(
+      'python3',
+      [
+        '-c',
+        `
+import os,struct,sys
+p,kind=sys.argv[1:]
+entries=[(1,7,-1),(2,4,12345),(4,0,-1),(16,4,-1),(32,0,-1)]
+value=struct.pack('<I',2)+b''.join(struct.pack('<HHi',*e) for e in entries)
+os.setxattr(p,'system.posix_acl_'+kind,value)
+`,
+        dir,
+        kind,
+      ],
+      { encoding: 'utf8', timeout: 5000 },
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(read(), 'blocked ' + dir + ' extended_acl\n');
+  }
+});
+
+test('catalog checks ordinary ancestor directories inside a mounted ZFS dataset', async (t) => {
+  const nested = parent + '/sub/demo';
+  const sub = '/mnt/' + parent + '/sub';
+  let extended = false;
+  const f = fixture(t, {
+    present: true,
+    hook: (method, r, args) => {
+      if (args[0] !== sub) return;
+      if (method === 'filesystem.stat')
+        Object.assign(r, { dev: 2, mount_id: 12, inode: 50, is_mountpoint: false });
+      if (method === 'filesystem.statfs') Object.assign(r, { dest: '/mnt/' + parent, source: parent });
+      if (method === 'filesystem.getacl' && extended) r.trivial = false;
+    },
+  });
+  const { runner } = catalogRunner(nested, (rows) => {
+    rows[5] = sub + ' 2 50 99 44 750 120 zfs ' + parent + ' /mnt/' + parent + ' zfs';
+    rows[6] = '/mnt/' + nested + ' 3 34 99 44 750 130 zfs ' + nested + ' /mnt/' + nested + ' zfs';
+  });
+  const h = await f.open(readOnly);
+  const check = () => api.verifyTrueNasAccess(runner, { ...catalogAccess, name: nested }, catalogIdentity, h);
+  assert.equal((await check()).mount, '/mnt/' + nested);
+  extended = true;
+  await assert.rejects(check(), /root ACL at .*\/sub/);
+  assert.equal(f.mutations().length, 0);
+});
+
+test('catalog failure after a requested write reports possible residue and never retries', async (t) => {
+  const f = fixture(t, { present: true });
+  const { runner } = catalogRunner();
+  let probes = 0;
+  const interrupted = async (exe, args) => {
+    if (args[1]?.includes('mktemp')) {
+      probes++;
+      assert.equal(args[10], 'yes');
+      assert.match(args[1], /trap cleanup EXIT/);
+      assert.match(args[1], /HUP INT TERM/);
+      throw Error(fake);
+    }
+    return runner(exe, args);
+  };
+  await assert.rejects(
+    api.verifyTrueNasAccess(
+      interrupted,
+      { ...catalogAccess, writeProbe: true },
+      catalogIdentity,
+      await f.open(readOnly),
+    ),
+    /inspect possible probe residue/,
+  );
+  assert.equal(probes, 1);
 });
