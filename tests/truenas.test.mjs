@@ -54,6 +54,8 @@ function dataset(n) {
   };
 }
 function fixture(t, options = {}) {
+  const parent = options.parent ?? profile.roots[0];
+  const path = '/mnt/' + parent + '/demo';
   const saved = globalThis.WebSocket;
   const calls = [];
   let present = !!options.present,
@@ -63,7 +65,8 @@ function fixture(t, options = {}) {
   const native = (method, args) => {
     const [first] = args;
     const isParent = first === '/mnt/' + parent;
-    const state = changed && !isParent ? root : { uid: 0, gid: 0, mode: '0700' };
+    const state =
+      changed && !isParent ? root : { uid: isParent ? (options.parentUid ?? 0) : 0, gid: 0, mode: '0700' };
     switch (method) {
       case 'auth.login_ex':
         return {
@@ -665,7 +668,8 @@ const catalogAccess = {
 };
 const readOnly = { allowCreate: false, allowSetPerm: false };
 
-function catalogRunner(datasetName = name, edit = () => {}) {
+function catalogRunner(datasetName = name, edit = () => {}, base = parent, parentUid = 0) {
+  const child = base + '/demo';
   const calls = [];
   let walks = 0;
   const target = '/mnt/' + datasetName;
@@ -678,8 +682,9 @@ function catalogRunner(datasetName = name, edit = () => {}) {
     assert.doesNotMatch(args[1], /getfacl|zfs get|docker|synthetic-canary/);
     if (args[1].includes('system.posix_acl_')) {
       const rows = args.slice(4).map((dir) => {
-        if (dir === '/mnt/' + parent) return dir + ' 2 34 0 0 700 120 zfs ' + parent + ' ' + dir + ' zfs';
-        if (dir === path) return dir + ' 3 34 99 44 750 130 zfs ' + name + ' ' + dir + ' zfs';
+        if (dir === '/mnt/' + base)
+          return dir + ' 2 34 ' + parentUid + ' 0 700 120 zfs ' + base + ' ' + dir + ' zfs';
+        if (dir === '/mnt/' + child) return dir + ' 3 34 99 44 750 130 zfs ' + child + ' ' + dir + ' zfs';
         return dir + ' 1 1 0 0 755 42 overlayfs local';
       });
       edit(rows, ++walks);
@@ -687,7 +692,7 @@ function catalogRunner(datasetName = name, edit = () => {}) {
     }
     assert.match(args[1], /proc\/self\/gid_map/);
     assert.equal(args[6], '0 568 999');
-    assert.equal(args[11], datasetName === parent ? '2 34 0 0 700 120' : '3 34 99 44 750 130');
+    assert.equal(args[11], datasetName === base ? '2 34 ' + parentUid + ' 0 700 120' : '3 34 99 44 750 130');
     return ok('verified\n');
   };
   return { runner, calls };
@@ -889,16 +894,21 @@ test('catalog failure after a requested write reports possible residue and never
 
 function managedFlow(t, options = {}) {
   const f = fixture(t, { release: 'TrueNAS-25.10.8', missingPath: {}, ...options });
+  const base = options.parent ?? parent;
+  const target = base + '/demo';
   const trusted = {
     endpoint: newEndpoint,
     username: profile.username,
     uid: profile.uid,
-    roots: [parent],
+    roots: [parent, 'pool/scratch/managed'],
     approvedRoles: roles,
     timeoutMs: 3000,
   };
   const { name: ignored, writeProbe: ignoredProbe, ...expected } = catalogAccess;
-  const mounts = { parent: catalogRunner(parent), child: catalogRunner() };
+  const mounts = {
+    parent: catalogRunner(base, undefined, base, options.parentUid),
+    child: catalogRunner(target, undefined, base, options.parentUid),
+  };
   let current;
   const checkpoints = [];
   const operation = {
@@ -910,7 +920,12 @@ function managedFlow(t, options = {}) {
         assert.deepEqual(args, ['info', '--format', '{{.ID}}']);
         return { code: 0, stdout: 'abc\n', stderr: '' };
       }
-      if (exe === 'findmnt') current = args.includes(path) ? mounts.child : mounts.parent;
+      if (exe === 'sh' && args[1].includes('/proc/self/mountinfo')) {
+        assert.equal(args[3], '/mnt/' + target);
+        assert.equal(args[4], '/mnt/' + base);
+        return options.visibility?.() ?? { code: 0, stderr: '', stdout: 'mounted\n' };
+      }
+      if (exe === 'findmnt') current = args.includes('/mnt/' + target) ? mounts.child : mounts.parent;
       return current.runner(exe, args, opts);
     },
     beforeCreate: async (target) => {
@@ -918,15 +933,23 @@ function managedFlow(t, options = {}) {
       return { exclusive: true, pending: true };
     },
   };
-  const run = (changes = {}, overrides = {}, request = req) =>
+  const run = (changes = {}, overrides = {}, request = { ...req, name: target }) =>
     api.provisionTrueNasDataset({ ...trusted, ...overrides }, fake, request, { ...operation, ...changes });
-  return { f, run, checkpoints, mounts, operation };
+  const verify = (changes = {}) =>
+    api.verifyManagedTrueNasDataset(
+      trusted,
+      fake,
+      { ...req, name: target },
+      { runner: operation.runner, expected, observed: catalogIdentity, ...changes },
+    );
+  return { f, run, verify, checkpoints, mounts, operation };
 }
 
 test('managed operation creates only the requested child and rechecks actual access on reuse', async (t) => {
   const { f, run, checkpoints, mounts } = managedFlow(t);
   const created = await run();
   assert.equal(created.status, 'created-and-verified');
+  assert.equal(created.outcome, 'created-accessible');
   assert.equal(created.peripheryAccess, 'verified');
   assert.equal(created.workloadAccess, 'unverified');
   assert.equal(created.permissions, 'confirmed');
@@ -1068,6 +1091,8 @@ test('unverified child access preserves confirmed writes for read-only recovery'
   };
   const result = await run();
   assert.equal(result.status, 'unverified');
+  assert.equal(result.outcome, 'failed');
+  assert.equal(result.confirmation, undefined);
   assert.equal(result.creation, 'confirmed');
   assert.equal(result.permissions, 'confirmed');
   assert.equal(result.peripheryAccess, 'unverified');
@@ -1083,6 +1108,8 @@ test('lost managed creation remains unknown and is never retried', async (t) => 
   const result = await run();
   assert.equal(result.creation, 'unknown');
   assert.equal(result.status, 'unverified');
+  assert.equal(result.outcome, 'failed');
+  assert.equal(result.confirmation, undefined);
   assert.equal(checkpoints.length, 1);
   assert.equal(f.mutations().length, 1);
 });
@@ -1107,4 +1134,138 @@ test('managed operation without initialization permission never issues a permiss
     f.mutations().map(([method]) => method),
     ['pool.dataset.create'],
   );
+});
+
+const hiddenMount = (kind = 'absent') => ({
+  code: 0,
+  stderr: '',
+  stdout: 'parent-only 2 34 120 ' + kind + '\n',
+});
+
+for (const [base, present, kind] of [
+  [parent, false, 'absent'],
+  ['pool/scratch/managed', true, '66'],
+]) {
+  test('registration reconciles confirmed storage on ' + base + ' without replaying mutations', async (t) => {
+    let hidden = true;
+    const { run, verify, f, operation, checkpoints } = managedFlow(t, {
+      parent: base,
+      parentUid: root.uid,
+      present,
+      visibility: () => (hidden ? hiddenMount(kind) : undefined),
+    });
+    operation.expected.uid = root.uid;
+    const waiting = await run();
+    assert.equal(waiting.status, 'restart-required');
+    assert.equal(waiting.outcome, 'restart-required');
+    assert.equal(waiting.stage, 'complete');
+    assert.equal(waiting.creation, present ? 'not-submitted' : 'confirmed');
+    assert.equal(waiting.permissions, present ? 'not-submitted' : 'confirmed');
+    assert.equal(waiting.peripheryAccess, 'unverified');
+    assert.equal(waiting.workloadAccess, 'unverified');
+    const { confirmation } = waiting;
+    assert.ok(confirmation && !confirmation.includes(fake));
+    const mutations = f.mutations();
+    assert.equal(mutations.length, present ? 0 : 2);
+    assert.equal((await verify({ confirmation })).outcome, 'restart-required');
+    hidden = false;
+    const ready = await verify({ confirmation });
+    assert.equal(ready.outcome, 'reused-accessible');
+    assert.equal(ready.peripheryAccess, 'verified');
+    assert.equal(ready.confirmation, confirmation);
+    assert.deepEqual(f.mutations(), mutations);
+    assert.equal(checkpoints.length, present ? 0 : 1);
+  });
+}
+
+test('read-only verification cannot authorize a missing dataset or accept empty recovery evidence', async (t) => {
+  const { verify, operation, f, checkpoints } = managedFlow(t);
+  for (const confirmation of ['', undefined, null]) await assert.rejects(verify({ confirmation }));
+  const result = await verify(operation);
+  assert.equal(result.status, 'absent');
+  assert.equal(result.outcome, 'failed');
+  assert.equal(result.confirmation, undefined);
+  assert.deepEqual(checkpoints, []);
+  assert.deepEqual(f.mutations(), []);
+});
+
+test('reconciliation rejects a compatible replacement even when Periphery can access it', async (t) => {
+  let replaced = false;
+  const { verify, f } = managedFlow(t, {
+    present: true,
+    hook: (m, r) => {
+      if (replaced && m === 'pool.dataset.query')
+        for (const d of r) if (d.name === name) d.creation.rawvalue = '1760000001';
+    },
+  });
+  const { confirmation } = await verify();
+  assert.ok(confirmation);
+  replaced = true;
+  const result = await verify({ confirmation });
+  assert.equal(result.outcome, 'failed');
+  assert.equal(result.status, 'conflict');
+  assert.equal(result.confirmation, undefined);
+  assert.equal(result.peripheryAccess, 'unverified');
+  assert.deepEqual(f.mutations(), []);
+});
+
+for (const [label, visibility] of [
+  ['probe failure', () => ({ ...hiddenMount(), code: 1 })],
+  ['unexpected diagnostic', () => ({ ...hiddenMount(), stderr: 'denied' })],
+  ['truncated evidence', () => ({ ...hiddenMount(), stdout: 'parent-only 2 34' })],
+  ['wrong parent mount', () => ({ ...hiddenMount(), stdout: 'parent-only 2 34 121 absent\n' })],
+  ['wrong filesystem', () => ({ ...hiddenMount(), stdout: 'parent-only 4 34 120 absent\n' })],
+  [
+    'changing directory',
+    (
+      (n = 0) =>
+      () =>
+        hiddenMount(String(++n))
+    )(),
+  ],
+])
+  test('registration never recommends restart on ' + label, async (t) => {
+    const { operation, run } = managedFlow(t, { present: true, visibility });
+    operation.expected.uid = root.uid;
+    const result = await run();
+    assert.equal(result.outcome, 'failed');
+    assert.equal(result.confirmation, undefined);
+  });
+
+test('missing visibility cannot mask uncertain permission initialization', async (t) => {
+  const { operation, run, f } = managedFlow(t, { visibility: hiddenMount, drop: 'core.get_jobs' });
+  operation.expected.uid = root.uid;
+  const result = await run();
+  assert.equal(result.permissions, 'unknown');
+  assert.equal(result.outcome, 'failed');
+  assert.equal(result.confirmation, undefined);
+  assert.equal(f.mutations().length, 2);
+});
+
+test('registration fails closed on an unproven child owner or a changed host mount', async (t) => {
+  let change = false,
+    arm = false;
+  const { operation, run } = managedFlow(t, {
+    present: true,
+    visibility: () => {
+      change = arm;
+      return hiddenMount();
+    },
+    hook: (m, r, a) => {
+      if (change && m === 'filesystem.stat' && a[0] === path) r.mount_id = 999;
+    },
+  });
+  assert.equal((await run()).outcome, 'failed');
+  operation.expected.uid = root.uid;
+  arm = true;
+  assert.equal((await run()).outcome, 'failed');
+});
+
+test('managed authentication failure returns a sanitized failure without submitting changes', async (t) => {
+  const { run, f } = managedFlow(t, { deny: 'auth.login_ex' });
+  const result = await run();
+  assert.equal(result.outcome, 'failed');
+  assert.equal(result.creation, 'not-submitted');
+  assert.ok(!JSON.stringify(result).includes(fake));
+  assert.deepEqual(f.mutations(), []);
 });

@@ -37,46 +37,78 @@ Import `provisionTrueNasDataset` from the optional `@milecrest/komodo-toolkit/tr
 2. Supply the full native child name, encrypted state, exact ancestor encryptionRoot if encrypted, and root with numeric uid/gid and four-digit octal mode. Select a trusted owner and disallow group and other writes. Optional requirements are compression OFF, LZ4 or ZSTD, compressionSource LOCAL or INHERITED, quotaBytes null for no quota or at least 1 GiB, recordSize 128K or 1M and existingModes for explicitly accepted reuse alternatives. Creation inherits encryption.
 3. Derive reuse, create and initialize independently from the approved operation and trusted policy. Each must be an explicit boolean. Initialization requires creation approval. Reuse alone cannot mutate storage. Explicit legacy allowCreate or allowSetPerm denials still veto the respective grant. Migrate existing policy deliberately. Never silently discard a denial or set every flag to true.
 
-### Call from the trusted operation
+### Central registration
 
-The application owns its protected checkpoint and exclusion mechanism. The example assumes a server-bound runner and a checkpoint store scoped to this appliance and dataset. The caller keeps exclusion until the operation and any outstanding job have been reconciled.
+Use one trusted registration operation per explicitly approved dataset. Put both persistent and scratch parents in the trusted roots list when needed. Resolve each request independently, with its own permissions, authorization and checkpoint. A partially completed registration must retain the result for each dataset. Never roll back another dataset or treat one successful check as covering both.
+
+Import `provisionTrueNasDataset` and `verifyManagedTrueNasDataset` from the optional TrueNAS subpath. The following example assumes the caller holds exclusion and provides a durable checkpoint store scoped to this appliance, server, registration and exact dataset. The store methods are illustrative. Resolve the runner and observed identities afresh on each invocation.
 
 ```ts
-import { provisionTrueNasDataset } from "@milecrest/komodo-toolkit/truenas";
-
-await checkpoints.requireNoPending(request.name);
-const result = await provisionTrueNasDataset(connectionProfile, key, request, {
-  authorization: { reuse: mayReuse, create: mayCreate, initialize: mayInitialize },
-  runner,
-  expected: peripheryPolicy, // namespace, server, daemon, uid, gid, groups, uidMap, gidMap, owners, timeoutMs
-  observed: selectedPeriphery, // namespace "periphery", server and daemon
-  beforeCreate: async (name) => {
-    await maintenance.ensureExclusiveAccess(name);
-    await checkpoints.writePendingIfClear(name);
-    return { exclusive: true, pending: true };
-  },
-});
-
-if (result.peripheryAccess !== "verified" ||
-    !["created-and-verified", "existing-compatible"].includes(result.status)) {
-  throw new Error("Storage stopped at " + result.stage + " (" + result.status + ")");
+const access = { runner, expected: peripheryPolicy, observed: selectedPeriphery };
+const prior = await checkpoints.read(request.name);
+let result;
+if (prior === null) {
+  result = await provisionTrueNasDataset(profile, key, request, {
+    ...access,
+    authorization, // explicit create, initialize and reuse decisions
+    beforeCreate: async (name) => {
+      await exclusion.requireHeld(name);
+      await checkpoints.writePendingIfClear(name);
+      return { exclusive: true, pending: true };
+    },
+  });
+} else if (prior.state === "confirmed" && prior.confirmation) {
+  result = await verifyManagedTrueNasDataset(profile, key, request, {
+    ...access, confirmation: prior.confirmation,
+  });
+} else {
+  throw new Error("Unresolved storage operation. Reconcile the original job first.");
 }
-await checkpoints.recordVerifiedStorage(request.name, result);
+if (result.outcome === "failed" || !result.confirmation) {
+  await checkpoints.recordFailureWithoutClearingPending(request.name, result);
+  throw new Error("Storage verification failed");
+}
+await checkpoints.commitConfirmedIfCurrent(request.name, prior, result);
+if (result.outcome === "restart-required") {
+  // Report host success and defer installation. Finish the Action before restart.
+  return result;
+}
 ```
 
-The callback runs only when creation is authorized and the intended child is verifiably absent. The checkpoint write must be durable, refuse an existing unresolved operation and complete before returning. Throw or decline if either condition is uncertain. Ask the operator for exclusive access only when the trusted environment cannot establish it. A process-local lock alone is insufficient. Keep approval and checkpoint handling bounded. A session timeout during confirmation stops the operation. Never assume a timed-out callback or appliance job stopped.
+The callback runs only for an authorized, verifiably absent child. Require a durable pending write before acknowledging it. Keep exclusion through completion and job reconciliation. A timed-out callback or job may still be running. Use an atomic conditional commit against this operation's own pending record, an unchanged empty slot for reuse, or the exact previous confirmation. Preserve the original mutation and job history on read-only retries. A failed save, exception, pending record, unknown mutation or missing confirmation must stop automatic recovery.
+
+| Managed outcome | Registration decision |
+| --- | --- |
+| created-accessible | New dataset verified in Periphery. Existing status is created-and-verified. |
+| reused-accessible | Compatible dataset verified in Periphery. Existing status is existing-compatible. |
+| restart-required | Host provisioning complete. Keep peripheryAccess unverified and report the affected name and requiredMount. Creation is confirmed for a new dataset and not-submitted for reuse. |
+| failed | Stop. Inspect status, stage, differences, creation, permissions and jobId. Absence during verification also blocks readiness. Invalid requests and policy violations can still throw. |
+
+### Read-only application check
+
+Before installation and each storage-dependent operation, check every required dataset using the trusted profile and server-bound runner. Load the protected confirmation when reconciling a specific registration. Omit that property only for an independent current-state check. The verifier cannot create, initialize permissions, invoke a checkpoint callback or write a probe file.
+
+```ts
+const checked = await verifyManagedTrueNasDataset(profile, key, request, {
+  runner, expected: peripheryPolicy, observed: selectedPeriphery,
+});
+if (checked.outcome !== "reused-accessible" || checked.peripheryAccess !== "verified") {
+  throw new Error("Managed storage is not ready");
+}
+```
 
 ### Runtime evidence and recovery
 
 - The toolkit authenticates, checks the pinned release, exact account and roles, and validates the immediate parent even for reuse. It checks properties, encryption, ownership, trivial ACLs, trusted ancestors, actual Docker daemon, exact mount identity and traversal in Periphery. The runner receives no TrueNAS key.
 - On the supported native releases, the toolkit compares an exact child lookup with a joint parent and child query. The known parent must be returned unchanged. An absent child also requires a clean exact-name directory check and a native filesystem.stat ENOENT matching the requested path. A single empty response, a denial, missing evidence or a contradictory result cannot authorize creation. This evidence applies only to the requested path on the pinned native API. Do not use a proxy or installation that silently filters storage results.
 - After the callback the toolkit repeats the parent and absence checks. It submits at most one create and one separately authorized nonrecursive permission job on a verified, empty new root. It verifies the actual child and its Periphery identity after creation or compatible reuse. Existing storage is never repaired, overwritten or removed.
-- Preserve stage, status, creation, permissions, jobId, differences and requiredMount in protected recovery records. A confirmed create can coexist with unverified access or a failed permission job. On interruption, keep pending state, reconcile storage and jobs independently and never automatically resubmit a mutation. A fresh read-only check can use reuse true, create false and initialize false without a callback. Only the recovery owner may clear a pending record after reconciliation.
-- If Periphery cannot see the child, follow the mount instructions below. A successful result verifies read-only evidence of writable access. It does not perform a write probe. Docker bind and workload acceptance remain independent deployment gates.
+- Restart requires two matching observations of the verified parent in Periphery, no child or descendant mount, and either an exact missing path or a trusted, empty, ACL-free underlying directory on that parent. The toolkit rechecks the parent, actual daemon and host datasets. It requires direct ID mappings and owner write and traversal rights for the Periphery UID. If access would depend on elevated privileges or the evidence is incomplete, verification fails. A visible but incorrect or inaccessible mount also fails.
+- Keep the opaque confirmation protected. It binds the endpoint, selected server and daemon, approved root and both host dataset identities and permissions. It grants no authorization. A Komodo restart may change container-local mount IDs. A changed host mount, replaced dataset or mismatched receipt requires review. Never discard a mismatch and retry without the original evidence.
+- A successful host result alone cannot establish workload readiness. Docker bind and workload acceptance remain separate gates.
 
 ### Consumer migration
 
-Update the dependency, lock and any generated bundles. Replace the manual acceptance and parent traversal gates and the separate inspect/create/verify sequence with the managed call. Remove the need for acceptanceVerified, parentTraversalVerified and completeVisibilityVerified from the managed profile. Bind both write grants to explicit trusted operation authorization. Preserve existing server selection, protected secrets, interrupted-operation reconciliation, Docker bind checks and workload checks. No consumer is changed automatically.
+Update the pinned dependency, lock and generated bundles after release. The registration owner handles authorization, exclusion, protected checkpoints and reporting. Applications can replace their provisioning step with the read-only check. Existing accessible statuses are preserved. Handle restart-required explicitly and never gate installation on stage complete alone. No manual verification flags or disposable dataset are required.
 
 ## Existing low-level API
 
@@ -84,8 +116,8 @@ Existing callers can keep using connectTrueNas, inspectTrueNasDataset, verifyTru
 
 ## Mount recovery and workload checks
 
-1. From the running Periphery namespace verify each exact child mount. A parent bind may miss later ZFS mounts or expose the underlying directory. If needed add the returned requiredMount source and destination as identical writable host paths in the catalog and have the operator recreate or restart the app. Stop the current Action before that interruption. No catalog changes are automated.
-2. Start a fresh invocation. Revalidate approved configuration, identity and every dataset in read-only mode. Resolve the actual server and daemon independently. The managed operation performs Periphery verification automatically. For separate checks, use the low-level call below with a bounded trusted CommandRunner executing as the real identity in the selected namespace. Supply observed server, daemon and namespace from that selection. Matching strings alone cannot prove the runner location.
+1. For restart-required, finish registration and report all affected mounts. Have the operator restart Komodo after the Action finishes. The Toolkit never restarts Komodo or changes catalog mounts.
+2. Rerun registration with the saved confirmation. A matching read-only result can advance the checkpoint automatically. If visibility is still missing, keep installation blocked and inspect the actual parent bind and mount propagation. Never write to an underlying directory. For other failures, inspect the reported evidence and resolve any outstanding jobs before resuming.
 3. Expected fields are name, server, daemon, namespace (periphery or workload), uid, gid, groups in id -G order, normalized uidMap and gidMap from /proc/self with single spaces between columns and newlines between rows, trusted path owners, timeoutMs and writeProbe. Check the actual canonical mount, ZFS source, writable flags, identity, ancestor ACLs and traversal. Missing evidence blocks acceptance. Only enable the temporary write/read/remove probe with approval and exclusive access. Inspect possible residue after interruption. An untested write requires independent proof.
 4. Separately verify every workload's actual bind destination, user mappings, access to required subdirectories and intended read/write operations. Use application-specific checks for different paths, read-only workloads or minimal containers. Never grant a workload administrative tools or the API key to perform checks. Host API success always leaves both namespace results unverified.
 

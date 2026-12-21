@@ -1071,6 +1071,7 @@ async function checkAccess(
   observed: Parameters<typeof verifyTrueNasAccess>[2],
   connection?: TrueNasConnection,
   identities?: ReadonlyMap<string, string>,
+  parentObservation?: { dev: string; inode: string; mid: string },
 ): Promise<Awaited<ReturnType<typeof verifyTrueNasAccess>>> {
   const p = snapshot(expected);
   validName(p.name);
@@ -1123,6 +1124,15 @@ async function checkAccess(
       stage = 'directory and ancestor ACLs';
       if (connection !== undefined) {
         boundIdentity = await verifyPeripheryAcl(runner, p, connection, left, identities);
+        if (parentObservation) {
+          const [dev, inode, , , , mid] = boundIdentity.split(' ');
+          if (
+            dev !== parentObservation.dev ||
+            inode !== parentObservation.inode ||
+            mid !== parentObservation.mid
+          )
+            blocked('parent mount changed during visibility check');
+        }
       } else {
         const acl = await verifyProtectedPathAcl(runner, {
           path,
@@ -1207,6 +1217,141 @@ printf 'verified\n'`;
   }
 }
 
+// Probe the direct child only. An unsuccessful findmnt, stat or directory read
+// is never evidence of a stale mount. No writes, file creation or host helpers.
+const childVisibility = String.raw`set -eu
+export LC_ALL=C
+p=$1
+parent=$2
+dataset=$3
+owners=$4
+[ "$(realpath -e -- "$parent")" = "$parent" ] && [ -x "$parent" ] || exit 1
+[ ! -L "$p" ] || exit 1
+if [ -d "$p" ]; then
+  target=$(findmnt -rn -T "$p" -o TARGET)
+  if [ "$target" = "$p" ]; then
+    printf 'mounted\n'
+    exit 0
+  fi
+  [ "$target" = "$parent" ] || exit 1
+fi
+# Confirm the actual mount table has one parent and no child or nested mount.
+mid=$(findmnt -rn -M "$parent" -o ID)
+[ "$(findmnt -rn -M "$parent" -o SOURCE,FSTYPE)" = "$dataset zfs" ] || exit 1
+awk -v parent="$parent" -v child="$p" -v mid="$mid" '
+  NF < 10 { bad=1 }
+  $5==parent { n++; if ($1!=mid) bad=1 }
+  $5==child || index($5,child "/")==1 { bad=1 }
+  END { if (bad || n!=1) exit 1 }
+' /proc/self/mountinfo
+meta=$(stat -c '%d %i' -- "$parent")
+if [ -d "$p" ]; then
+  [ "$(realpath -e -- "$p")" = "$p" ] && [ -x "$p" ] || exit 1
+  [ "$(findmnt -rn -T "$p" -o ID)" = "$mid" ] || exit 1
+  [ "$(stat -c %d -- "$p")" = "$(stat -c %d -- "$parent")" ] || exit 1
+  owner=$(stat -c %u -- "$p")
+  case " $owners " in *" $owner "*) ;; *) exit 1;; esac
+  mode=$(stat -c %a -- "$p")
+  [ "$((0$mode & 022))" -eq 0 ] || exit 1
+  acl=$(/usr/bin/perl -T -e '${localAcl}' -- "$p")
+  [ "$acl" = clear ] || exit 1
+  entries=$(find "$p" -mindepth 1 -maxdepth 1 -printf x -quit)
+  [ -z "$entries" ] || exit 1
+  kind=$(stat -c %i -- "$p")
+else
+  /usr/bin/perl -T -e 'use Errno qw(ENOENT); my @s = lstat($ARGV[0]); exit 1 if @s || $! != ENOENT;' -- "$p"
+  kind=absent
+fi
+printf 'parent-only %s %s %s\n' "$meta" "$mid" "$kind"`;
+
+async function observeChild(
+  runner: CommandRunner,
+  expected: ManagedTrueNasOperation['expected'],
+  parent: string,
+  name: string,
+) {
+  const args = [
+    '-c',
+    childVisibility,
+    'sh',
+    '/mnt/' + name,
+    '/mnt/' + parent,
+    parent,
+    expected.owners.join(' '),
+  ];
+  const result = await within(() => runner('sh', args, { timeoutMs: expected.timeoutMs }), expected.timeoutMs);
+  requireValid(result.code === 0 && result.stderr === '' && typeof result.stdout === 'string');
+  if (result.stdout === 'mounted\n') return null;
+  const match = /^parent-only ([1-9]\d*) ([1-9]\d*) ([1-9]\d*) (absent|[1-9]\d*)\n$/.exec(result.stdout);
+  requireValid(match && match[0] === result.stdout);
+  return { dev: match[1]!, inode: match[2]!, mid: match[3]!, proof: result.stdout };
+}
+
+function directlyMapped(map: string, id: number) {
+  return map.split('\n').some((line) => {
+    const [inside, outside, count] = line.split(' ').map(Number);
+    return (
+      inside !== undefined && count !== undefined && inside === outside && id >= inside && id - inside < count
+    );
+  });
+}
+
+// A missing child can only be classified after rechecking the parent in the
+// actual namespace, and matching both host roots against the original evidence.
+async function restartNeeded(
+  read: TrueNasConnection,
+  runner: CommandRunner,
+  expected: ManagedTrueNasOperation['expected'],
+  observed: ManagedTrueNasOperation['observed'],
+  name: string,
+  identities: ReadonlyMap<string, string>,
+) {
+  const parent = name.slice(0, name.lastIndexOf('/'));
+  const first = await observeChild(runner, expected, parent, name);
+  if (!first) return false;
+  const parentIdentity = identities.get(parent);
+  const session = sessions.get(read);
+  requireValid(session && parentIdentity && identities.has(name));
+  const parentOnly = new Map<string, string>();
+  parentOnly.set(parent, parentIdentity);
+  await checkAccess(
+    runner,
+    { ...expected, name: parent, writeProbe: false },
+    observed,
+    read,
+    parentOnly,
+    first,
+  );
+  const parentDataset = await session.query(parent);
+  requireValid(parentDataset);
+  const child = await managedLookup(session, parentDataset, name);
+  requireValid(child);
+  const a = await rootEvidence(session, parentDataset);
+  const b = await rootEvidence(session, child);
+  requireValid(
+    JSON.stringify([parentDataset, a.identity, a.permissions]) === parentIdentity &&
+      JSON.stringify([child, b.identity, b.permissions]) === identities.get(name) &&
+      a.dev !== b.dev &&
+      a.mountId !== b.mountId &&
+      String(a.dev) === first.dev &&
+      String(a.inode) === first.inode,
+  );
+  // The missing mount prevents a live child access check. Do not infer
+  // effective access from elevated capabilities or an unknown ID mapping.
+  const { uid, gid, mode } = b.permissions;
+  if (
+    !expected.owners.includes(uid) ||
+    uid !== expected.uid ||
+    !directlyMapped(expected.uidMap, uid) ||
+    !directlyMapped(expected.gidMap, gid) ||
+    (parseInt(mode, 8) & 0o322) !== 0o300
+  )
+    blocked('child ownership, mapping or mode cannot establish Periphery write and traversal rights');
+  const last = await observeChild(runner, expected, parent, name);
+  requireValid(last && first.proof === last.proof);
+  return true;
+}
+
 export interface ManagedTrueNasOperation {
   authorization: ManagedAuthorization;
   runner: CommandRunner;
@@ -1220,8 +1365,12 @@ export interface ManagedTrueNasOperation {
 type ManagedProfile = Omit<TrueNasProfile, 'completeVisibilityVerified' | 'allowCreate' | 'allowSetPerm'> &
   Partial<Pick<TrueNasProfile, 'completeVisibilityVerified' | 'allowCreate' | 'allowSetPerm'>>;
 
-export type ManagedTrueNasResult = Omit<TrueNasResult, 'peripheryAccess'> & {
+export type ManagedTrueNasResult = Omit<TrueNasResult, 'status' | 'peripheryAccess'> & {
+  status: TrueNasResult['status'] | 'restart-required';
+  outcome: 'created-accessible' | 'reused-accessible' | 'restart-required' | 'failed';
   peripheryAccess: 'verified' | 'unverified';
+  /** Opaque host evidence for a caller-owned, protected checkpoint. Never grants authority. */
+  confirmation?: string;
 };
 
 /** A trusted caller authorizes one exact request. Never expose a write handle or
@@ -1234,6 +1383,7 @@ export async function provisionTrueNasDataset(
 ): Promise<ManagedTrueNasResult> {
   const p = snapshot(profile);
   const q = snapshot(request);
+  requireValid(!('confirmation' in operation));
   const { runner, beforeCreate } = operation;
   const { authorization, expected, observed } = snapshot({
     authorization: operation.authorization,
@@ -1265,7 +1415,25 @@ export async function provisionTrueNasDataset(
   validateProfile(connectionProfile, true);
   requireValid(p.roots.some((root) => q.name.startsWith(root + '/')));
   const identities = new Map<string, string>();
-  const handle = await openConnection(connectionProfile, apiKey, true);
+  let restart = false;
+  let handle: TrueNasConnection;
+  try {
+    handle = await openConnection(connectionProfile, apiKey, true);
+  } catch {
+    const path = '/mnt/' + q.name;
+    return {
+      name: q.name,
+      status: 'failed',
+      outcome: 'failed',
+      stage: 'inspect',
+      creation: 'not-submitted',
+      permissions: 'not-submitted',
+      peripheryAccess: 'unverified',
+      workloadAccess: 'unverified',
+      requiredMount: { source: path, destination: path, writable: true },
+      differences: ['TrueNAS connection, authentication, role or release verification failed'],
+    };
+  }
   try {
     const result = await operate(handle, q, authorization, {
       pending: async () => {
@@ -1281,6 +1449,10 @@ export async function provisionTrueNasDataset(
           apiKey,
         );
         try {
+          if (name === q.name && (await restartNeeded(read, runner, expected, observed, name, identities))) {
+            restart = true;
+            return;
+          }
           await checkAccess(runner, { ...expected, name, writeProbe: false }, observed, read, identities);
         } catch (error) {
           if (error instanceof AccessBlocker) throw error;
@@ -1290,8 +1462,62 @@ export async function provisionTrueNasDataset(
         }
       },
     });
-    return { ...result, peripheryAccess: result.stage === 'complete' ? 'verified' : 'unverified' };
+    if (
+      result.stage !== 'complete' ||
+      (result.status !== 'created-and-verified' && result.status !== 'existing-compatible')
+    ) {
+      return { ...result, outcome: 'failed' };
+    }
+    // Host mount IDs survive a Komodo restart. Never persist container-local IDs,
+    // credentials or RPC responses. Reconciliation always reruns every check.
+    const confirmation = JSON.stringify([
+      'managed-v1',
+      p.endpoint,
+      expected.server,
+      expected.daemon,
+      p.roots.find((root) => q.name.startsWith(root + '/')),
+      q.name,
+      ...identities.values(),
+    ]);
+    if (restart) return { ...result, status: 'restart-required', outcome: 'restart-required', confirmation };
+    return {
+      ...result,
+      confirmation,
+      peripheryAccess: 'verified',
+      outcome: result.status === 'created-and-verified' ? 'created-accessible' : 'reused-accessible',
+    };
   } finally {
     handle.close();
   }
+}
+
+/** Run the same host and Periphery checks without a write or checkpoint callback.
+ * Supply a protected confirmation to reconcile a specific prior registration. */
+export async function verifyManagedTrueNasDataset(
+  profile: ManagedProfile,
+  apiKey: string,
+  request: TrueNasRequest,
+  access: Pick<ManagedTrueNasOperation, 'runner' | 'expected' | 'observed'> & { confirmation?: string },
+): Promise<ManagedTrueNasResult> {
+  const { runner, expected, observed, confirmation } = access;
+  const reconcile = 'confirmation' in access;
+  if (reconcile) requireValid(typeof confirmation === 'string' && confirmation.length > 0);
+  const result = await provisionTrueNasDataset(profile, apiKey, request, {
+    runner,
+    expected,
+    observed,
+    authorization: { reuse: true, create: false, initialize: false },
+  });
+  if (reconcile && result.outcome !== 'failed' && confirmation !== result.confirmation) {
+    const { confirmation: _discard, ...failure } = result;
+    return {
+      ...failure,
+      stage: 'verify',
+      status: 'conflict',
+      outcome: 'failed',
+      peripheryAccess: 'unverified',
+      differences: ['Previous registration does not match the current host dataset or server'],
+    };
+  }
+  return result;
 }
