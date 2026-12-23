@@ -7,7 +7,7 @@ if ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
   echo changed=true
 elif git diff --quiet "$base" HEAD -- \
   ':(glob)packages/core/src/**/*.ts' ':(glob)packages/core/src/**/*.js' \
-  packages/core/package.json packages/core/tsconfig.json scripts/jsr/package-lock.json scripts/jsr/package.json \
+  packages/core/native/acl-reader.zig packages/core/package.json packages/core/tsconfig.json scripts/jsr/package-lock.json scripts/jsr/package.json \
   package.json package-lock.json scripts/jsr-package.mjs; then
   echo changed=false
 else

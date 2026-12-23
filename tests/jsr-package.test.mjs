@@ -31,6 +31,13 @@ test('package filter handles mixed pushes, deleted code and unrelated files', t=
   put('test.mjs','test');
   const docs=commit();
   assert.equal(check(base),'changed=false');
+  mkdirSync(join(cwd,'packages/core/native'));
+  put('packages/core/native/acl-reader.zig','a');
+  const reader=commit();
+  assert.equal(check(docs),'changed=true');
+  put('packages/core/native/acl-reader.zig','b');
+  commit();
+  assert.equal(check(reader),'changed=true');
   put('packages/core/src/code.ts','b');
   const code=commit();
   assert.equal(check(base),'changed=true');

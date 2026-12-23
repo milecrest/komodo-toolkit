@@ -159,18 +159,42 @@ export async function missingHostTools(runner:CommandRunner,tools:readonly strin
   const out=await command(runner,'sh',['-c','for tool do if ! command -v "$tool" >/dev/null 2>&1; then printf "%s\\n" "$tool"; fi; done','sh',...selected],timeoutMs);const missing=out?out.trimEnd().split('\n'):[];if(missing.some(t=>!selected.includes(t))||new Set(missing).size!==missing.length)throw new Error('Invalid tool discovery response');return missing;
 }
 
+type AclPolicy = {path:string;kind:'file'|'directory';allowMissing?:boolean;owners:readonly number[];allowRunnerUid?:boolean;filesystems:readonly string[];timeoutMs:number};
 /** Read-only GNU/Linux ACL and protected-ancestry evidence. Explicit filesystem
  * allowlist; ZFS CLI is needed only on ZFS. Point-in-time evidence, not a lease. */
-export async function verifyProtectedPathAcl(runner:CommandRunner,options:{path:string;kind:'file'|'directory';allowMissing?:boolean;owners:readonly number[];allowRunnerUid?:boolean;filesystems:readonly string[];timeoutMs:number}):Promise<{runnerUid:number;state:'present'|'absent'}>{
+export async function verifyProtectedPathAcl(runner:CommandRunner,options:AclPolicy):Promise<{runnerUid:number;state:'present'|'absent'}>;
+export async function verifyProtectedPathAcl(runner:CommandRunner,options:AclPolicy,readers?:readonly string[]):Promise<{runnerUid:number;state:'present'|'absent'}>{
   const {path,kind,allowMissing=false,owners,allowRunnerUid=false,filesystems,timeoutMs}=options;
   absoluteHostPath(path);
   if(!['file','directory'].includes(kind)||typeof allowMissing!=='boolean'||typeof allowRunnerUid!=='boolean'||!Array.isArray(owners)||!owners.length||[...owners].some(x=>!Number.isSafeInteger(x)||x<0)||!Array.isArray(filesystems)||!filesystems.length||[...filesystems].some(x=>!['zfs','ext2/ext3','xfs','btrfs','tmpfs','overlayfs'].includes(x))||!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>2147483647)throw new Error('Invalid ACL verification policy');
+  if(readers && readers.length!==4)throw new Error('Invalid packaged ACL readers');
   const result=await runner('sh',['-c',String.raw`set -eu
 export LC_ALL=C
 p=$1; kind=$2; missing=$3; owners=$4; current=$5; filesystems=$6
 uid=$(id -u); dir=$(dirname -- "$p")
 [ "$current" != yes ] || owners="$owners $uid"
 fail() { printf 'ERROR=%s\n' "$1"; exit 1; }
+reader=
+if [ "$#" -ne 6 ]; then
+  [ "$#" -eq 10 ] || fail acl_reader_integrity
+  shift 6
+  case "$(uname -m)" in
+    x86_64) payload=$1; digest=$2;;
+    aarch64) payload=$3; digest=$4;;
+    *) fail acl_reader_arch;;
+  esac
+  [ ! -L /tmp ] && [ "$(stat -c '%u:%a' /tmp)" = 0:1777 ] || fail acl_reader_tmp
+  umask 077
+  work=$(mktemp -d /tmp/.toolkit-acl.XXXXXXXXXX) || fail acl_reader_tmp
+  reader=$work/reader
+  trap 'rm -f -- "$reader" && rmdir -- "$work" || exit 1' EXIT
+  trap 'exit 1' HUP INT TERM
+  [ "$(stat -c '%u:%a' "$work")" = "$uid:700" ] || fail acl_reader_tmp
+  printf '%s' "$payload" | base64 -d > "$reader" || fail acl_reader_integrity
+  actual=$(sha256sum < "$reader") || fail acl_reader_integrity
+  [ "$actual" = "$digest  -" ] || fail acl_reader_integrity
+  chmod 500 "$reader" || fail acl_reader_tmp
+fi
 check_acl() {
   f=$1
   fs=$(stat -f -c %T -- "$f") || fail acl_filesystem
@@ -186,19 +210,24 @@ check_acl() {
     ext2/ext3|xfs|btrfs|tmpfs|overlayfs) ;;
     *) fail acl_unsupported;;
   esac
+  if [ -n "$reader" ]; then
+    if "$reader" "$f" "$2"; then return 0; else rc=$?; fi
+    [ "$rc" != 1 ] || fail acl_extended
+    fail acl_reader_unverifiable
+  fi
   command -v getfacl >/dev/null 2>&1 || fail acl_getfacl_missing
   a=$(getfacl --omit-header --absolute-names -- "$f") || fail acl_unverifiable
   printf '%s\n' "$a" | awk 'NF { n++; if ($0 ~ /^user::[r-][w-][x-]$/) u++; else if ($0 ~ /^group::[r-][w-][x-]$/) g++; else if ($0 ~ /^other::[r-][w-][x-]$/) o++; else bad=1 } END { exit !(n==3 && u==1 && g==1 && o==1 && !bad) }' || fail acl_extended
 }
 check_path() {
-  f=$1; kind=$2
+  f=$1
   [ ! -L "$f" ] || fail env_not_regular
-  if [ "$kind" = d ]; then [ -d "$f" ] || fail env_not_regular; [ -x "$f" ] || fail acl_unverifiable; else [ -f "$f" ] || fail env_not_regular; fi
+  if [ "$2" = d ]; then [ -d "$f" ] || fail env_not_regular; [ -x "$f" ] || fail acl_unverifiable; else [ -f "$f" ] || fail env_not_regular; fi
   meta=$(stat -c '%u %a' -- "$f") || fail env_metadata
   owner=$(printf '%s' "$meta" | cut -d ' ' -f 1); mode=$(printf '%s' "$meta" | cut -d ' ' -f 2)
   case " $owners " in *" $owner "*) ;; *) fail unauthorized_owner;; esac
   [ "$((0$mode & 022))" -eq 0 ] || fail group_or_world_writable
-  check_acl "$f"
+  check_acl "$f" "$2"
 }
 [ "$(realpath -e -- "$dir")" = "$dir" ] || fail noncanonical
 walk=$dir
@@ -209,7 +238,7 @@ if [ -e "$p" ] || [ -L "$p" ]; then
   state=present
 else [ "$missing" = yes ] || fail env_not_regular; fi
 printf 'TOOLKIT_ACL_OK=%s:%s\n' "$uid" "$state"
-`,'sh',path,kind,allowMissing?'yes':'no',owners.join(' '),allowRunnerUid?'yes':'no',filesystems.join(' ')],{timeoutMs});
+`,'sh',path,kind,allowMissing?'yes':'no',owners.join(' '),allowRunnerUid?'yes':'no',filesystems.join(' '),...(readers??[])],{timeoutMs});
   if(!result||typeof result.stdout!=='string'||typeof result.stderr!=='string'||!Number.isInteger(result.code))throw new Error('Unverifiable ACL response');
   const match=/^TOOLKIT_ACL_OK=(\d+):(present|absent)\n?$/.exec(result.stdout);
   if(result.code!==0||result.stderr||!match||!Number.isSafeInteger(Number(match[1]))||(!allowMissing&&match[2]!=='present')){

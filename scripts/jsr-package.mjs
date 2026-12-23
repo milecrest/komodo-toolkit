@@ -1,6 +1,7 @@
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {appendFileSync, copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {appendFileSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -23,12 +24,42 @@ export function fingerprint(directory, exports) {
   return hash.digest('hex');
 }
 
+// Optional JSR subpath, included in the same fingerprint as the core modules.
+// Static Linux binaries travel inside the module, including in offline Action bundles.
+function packAclReader(dist) {
+  const temp = mkdtempSync(join(tmpdir(),'toolkit-acl-'));
+  try {
+    const readers = [];
+    for (const arch of ['x86_64','aarch64']) {
+      const bin = join(temp,arch);
+      execFileSync(resolve('scripts/jsr/node_modules/@ryoppippi/zig-linux-x64/zig'), [
+        'build-exe','packages/core/native/acl-reader.zig','-target',arch+'-linux',
+        '-O','ReleaseSmall','-static','-fstrip','--cache-dir',join(temp,'cache'),'-femit-bin='+bin
+      ], {stdio:'inherit'});
+      const bytes = readFileSync(bin);
+      readers.push(bytes.toString('base64'), createHash('sha256').update(bytes).digest('hex'));
+    }
+    if (readers.join('').length > 22000) throw Error('ACL readers exceed terminal transport budget');
+    writeFileSync(join(dist,'acl-reader.js'), `import {verifyProtectedPathAcl as verify} from './host-checks.js';
+const readers = ${JSON.stringify(readers)};
+export function verifyProtectedPathAcl(runner, options) {
+  return verify(runner, options, readers);
+}
+`);
+    writeFileSync(join(dist,'acl-reader.d.ts'),
+      "export {verifyProtectedPathAcl} from './host-checks.js';\n");
+  } finally {
+    rmSync(temp,{recursive:true,force:true});
+  }
+}
+
 function pack(destination, run) {
   if (!/^[1-9]\d*$/.test(run)) throw Error('Expected a positive workflow run number');
   const stage = resolve(destination,'package');
   mkdirSync(stage);
   const dist = join(stage,'dist');
   execFileSync(process.execPath, ['node_modules/typescript/bin/tsc','-p','packages/core','--removeComments','--outDir',dist], {stdio:'inherit'});
+  packAclReader(dist);
   const exports = {'.':'./dist/index.js'};
   for (const file of readdirSync(dist).sort().filter(f=>f.endsWith('.js'))) {
     const stem = file.slice(0,-3);
@@ -51,10 +82,24 @@ function pack(destination, run) {
   const deno = resolve('scripts/jsr/node_modules/@deno/linux-x64-glibc/deno');
   const options = {cwd:stage,stdio:'inherit'};
   execFileSync(deno,['publish','--dry-run'],options);
-  execFileSync(deno,['eval','--check',`
+  execFileSync(deno,['eval','--check','--ext=ts',`
     import * as core from './dist/index.js';
     import {ensureTrueNasDataset} from './dist/truenas.js';
     if (typeof ensureTrueNasDataset !== 'function' || 'ensureTrueNasDataset' in core) throw Error('Invalid optional TrueNAS export');
+    import {verifyProtectedPathAcl} from './dist/acl-reader.js';
+    const run = async (exe: string, args: readonly string[]) => {
+      const result = await new Deno.Command(exe,{args:[...args]}).output();
+      const decoder = new TextDecoder();
+      return {code:result.code,stdout:decoder.decode(result.stdout),stderr:decoder.decode(result.stderr)};
+    };
+    const policy = {path:'/etc/passwd',kind:'file' as const,owners:[0],filesystems:['ext2/ext3','xfs','btrfs','overlayfs','tmpfs'],timeoutMs:10000};
+    await verifyProtectedPathAcl(run,policy);
+    await verifyProtectedPathAcl(run,{...policy,path:'/etc',kind:'directory'});
+    const corrupt = (exe: string,args: readonly string[]) => run(exe,args.map(item => /^[a-f0-9]{64}$/.test(item) ? '0'.repeat(64) : item));
+    await verifyProtectedPathAcl(corrupt,policy).then(
+      () => { throw Error('Accepted corrupt ACL reader'); },
+      error => { if (!String(error).includes('acl_reader_integrity')) throw error; }
+    );
     const {generateIntegration} = core;
     import {parseStrictJson} from './dist/json.js';
     if (typeof generateIntegration !== 'function' || parseStrictJson('true') !== true) throw Error('Invalid JSR exports');
