@@ -37,3 +37,30 @@ if [[ "$actual" != "$arch" ]]; then
 fi
 stage=self-test
 docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 --pids-limit 64 --memory 256m --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777 --tmpfs /work:rw,noexec,nosuid,nodev,size=64m,mode=1777 --entrypoint sh toolkit-utility:ci -s < images/infra-utility/selftest.sh 2>&1 | tee "$log"
+
+stage="exported ACL reader on native runner"
+(
+  work=$(mktemp -d)
+  cid=
+  trap 'if [[ -n $cid ]]; then docker rm "$cid" >/dev/null; fi; rm -rf -- "$work"' EXIT
+  cid=$(docker create --network none --read-only --cap-drop ALL --security-opt no-new-privileges toolkit-utility:ci)
+  docker cp "$cid:/opt/infra-acl" "$work/tools"
+  docker rm "$cid" >/dev/null
+  cid=
+  touch "$work/sample"
+  chmod 600 "$work/sample"
+  reader=("$work/tools/loader" --library-path "$work/tools" "$work/tools/getfacl" --omit-header --absolute-names --)
+  actual=$(LC_ALL=C "${reader[@]}" "$work/sample")
+  [[ "$actual" == $'user::rw-\ngroup::---\nother::---' ]]
+  # Verify access and directory default ACLs survive the exported reader.
+  python3 - "$work" <<'PY'
+import os, struct, sys
+acl = struct.pack("<I", 2) + b"".join(struct.pack("<HHI", tag, mode, uid)
+    for tag, mode, uid in [(1, 6, 0xffffffff), (2, 4, 12345), (4, 0, 0xffffffff),
+                           (16, 4, 0xffffffff), (32, 0, 0xffffffff)])
+os.setxattr(sys.argv[1] + "/sample", "system.posix_acl_access", acl)
+os.setxattr(sys.argv[1], "system.posix_acl_default", acl)
+PY
+  LC_ALL=C "${reader[@]}" "$work/sample" | grep -E '^user:[^:]+:r--'
+  LC_ALL=C "${reader[@]}" "$work" | grep '^default:user:'
+)

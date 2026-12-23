@@ -30,4 +30,15 @@ if python3 -m pip --version >/dev/null 2>&1; then bad "pip is present in the ima
 for t in git curl node npm jq yq; do
   if command -v "$t" >/dev/null 2>&1; then bad "unexpected tool present: $t"; else ok "no $t"; fi
 done
+# Exercise the exported reader with no system getfacl on PATH.
+acl=/opt/infra-acl
+sample=$(mktemp)
+chmod 600 "$sample"
+if actual=$(LC_ALL=C "$acl/loader" --library-path "$acl" "$acl/getfacl" --omit-header --absolute-names -- "$sample") &&
+   [ "$actual" = "$(printf 'user::rw-\ngroup::---\nother::---')" ]; then
+  ok "relocatable getfacl reads mode 0600"
+else
+  bad "relocatable getfacl failed"
+fi
+rm -f "$sample"
 exit "$fail"

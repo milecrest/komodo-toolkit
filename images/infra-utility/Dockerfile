@@ -8,6 +8,7 @@
 # Contents (and nothing else that is not part of the base image):
 #   - Python 3.12 (standard library includes tomllib for TOML)
 #   - PyYAML (pinned, hash-verified, see requirements.txt)
+#   - Relocatable getfacl with its own musl loader and libraries
 #   - htpasswd (apache2-utils, pinned) for bcrypt password hashing
 #
 # Reproducibility: the base image is pinned by digest, Python packages by version + hash, the
@@ -29,6 +30,20 @@ RUN python3 -m pip install \
         --require-hashes \
         --target /opt/site-packages \
         -r /tmp/requirements.txt
+
+# Export only the ACL reader and its runtime. No setters or compiler in the image.
+FROM ${BASE_IMAGE} AS acl-tools
+ARG ACL_VERSION=2.3.2-r1
+RUN set -eu; \
+    apk add --no-cache "acl=${ACL_VERSION}"; \
+    mkdir /acl; \
+    cp -L "$(command -v getfacl)" /acl/getfacl; \
+    cp -L /lib/ld-musl-*.so.1 /acl/loader; \
+    for lib in /lib/libacl.so.1 /usr/lib/libacl.so.1 /lib/libattr.so.1 /usr/lib/libattr.so.1; do \
+        if [ -f "$lib" ]; then cp -L "$lib" /acl/; fi; \
+    done; \
+    test -f /acl/libacl.so.1; \
+    chmod 0555 /acl /acl/*
 
 FROM ${BASE_IMAGE}
 
@@ -58,6 +73,7 @@ RUN set -eux; \
     rm -rf /root/.cache /tmp/*; \
     adduser -D -H -u 65532 -s /sbin/nologin util
 
+COPY --from=acl-tools /acl/ /opt/infra-acl/
 COPY --from=python-deps /opt/site-packages/ /usr/local/lib/python3.12/site-packages/
 
 # Never run as root; scripts additionally pass --user and a read-only root filesystem.
