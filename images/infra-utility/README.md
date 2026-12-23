@@ -11,7 +11,7 @@ docker run --rm -i --network none --read-only --cap-drop ALL \
   --entrypoint sh infra-utility:local-draft -s < selftest.sh
 ```
 
-The self-test checks Python, YAML, TOML, bcrypt, basic tools, non-root execution and the absence of several unnecessary tools. Verify both amd64 and arm64, dependency availability and licensing before release. Exact Alpine transitive dependency closure and base/build artifact reproducibility remain unverified. Consumer invocation and immutable registry digest publication are pending; do not use the local draft tag as a production pin.
+The self-test checks Python, YAML, TOML, bcrypt, basic tools, non-root execution and the absence of several unnecessary tools. Verify both amd64 and arm64, dependency availability and licensing before release. Exact Alpine transitive dependency closure and base/build artifact reproducibility remain unverified. Use the published index digest for production.
 
 ## Relocatable ACL reader
 
@@ -24,6 +24,19 @@ inspect the caller's actual filesystem and preserves extended and default ACL
 reporting. No host root mount or Docker socket inside the utility is needed.
 Remove the container and temporary files after inspection.
 
-The verification workflow builds local images only. Publish the reviewed
-multi-architecture image through the normal image release process and record
-its index digest for the consumer. The JSR package is unchanged.
+## GHCR publication
+
+After package and both native image checks pass on a push to the canonical
+repository's `main` branch, the publisher loads the verified images and publishes
+one Linux amd64/arm64 index at `ghcr.io/milecrest/infra-utility`. Pull requests
+and manual verification runs cannot publish. JSR publication remains independent.
+
+The `inputs-<hash>` tag identifies the Dockerfile, requirements.txt and VERSION.
+Update that input list in `scripts/publish-utility.sh` if the build starts
+consuming more files. An existing valid index is reused. The workflow does
+not move `stable` or `latest`. Copy the full **GHCR image pin** from the final
+summary. The per-architecture staging tags and JSR code hash are separate.
+
+The job uses the repository's GitHub token. If the package already exists,
+grant the Toolkit repository write access under its Actions access settings.
+Check package visibility or registry pull credentials before deploying.

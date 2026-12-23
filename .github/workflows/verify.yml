@@ -1,4 +1,4 @@
-name: Verify toolkit and publish to JSR
+name: Verify toolkit and publish to JSR and GHCR
 on:
   pull_request:
   push:
@@ -149,6 +149,22 @@ jobs:
           GITHUB_IMAGE_REPORT: ${{ runner.temp }}/toolkit-image.txt
         run: bash tests/verify-image.sh "${{ matrix.arch }}"
 
+      - name: Save the native image that passed verification
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'milecrest/komodo-toolkit'
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          docker image tag toolkit-utility:ci "toolkit-utility:ci-$ARCH"
+          docker image save -o "$RUNNER_TEMP/$ARCH.tar" "toolkit-utility:ci-$ARCH"
+      - name: Transfer verified image to publisher
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'milecrest/komodo-toolkit'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-utility-${{ matrix.arch }}
+          path: ${{ runner.temp }}/${{ matrix.arch }}.tar
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
       - name: Collect image result
         id: results
         if: always()
@@ -164,6 +180,48 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               print(arch + '=' + json.dumps(text), file=out)
           PYTHON
+  publish_image:
+    name: Publish verified utility image to GHCR
+    needs: [packages, image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'milecrest/komodo-toolkit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: komodo-toolkit-ghcr-utility
+      cancel-in-progress: false
+    outputs:
+      status: ${{ steps.release.outputs.status }}
+      reference: ${{ steps.release.outputs.reference }}
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Authenticate with GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Look up verified image inputs
+        id: lookup
+        run: bash scripts/publish-utility.sh lookup
+      - name: Download both tested images from this run
+        if: steps.lookup.outputs.exists == 'false'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: verified-utility-*
+          path: ${{ runner.temp }}/verified-utility
+          merge-multiple: true
+      - name: Publish or reuse the multi-architecture index
+        id: release
+        env:
+          EXISTS: ${{ steps.lookup.outputs.exists }}
+        run: bash scripts/publish-utility.sh release
+      - name: Sign out of GHCR
+        if: always()
+        run: docker logout ghcr.io
   publish:
     name: Publish development package
     needs: [packages, image]
@@ -221,7 +279,7 @@ jobs:
   summary:
     name: Final verification summary
     if: always()
-    needs: [packages, image, publish]
+    needs: [packages, image, publish, publish_image]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -235,20 +293,28 @@ jobs:
           publish = jobs['publish']
           passed = all(jobs[key]['result'] == 'success' for key in ('packages', 'image'))
           passed = passed and publish['result'] in ('success', 'skipped')
+          utility = jobs['publish_image']
+          passed = passed and utility['result'] in ('success', 'skipped')
           lines = ['Verification ' + ('PASSED' if passed else 'DID NOT PASS')]
           for job, keys in [('packages', ['report']), ('image', ['amd64', 'arm64'])]:
               lines.append(job.capitalize() + ' — ' + jobs[job]['result'])
               for key in keys:
                   value = jobs[job]['outputs'].get(key)
                   lines.extend(json.loads(value).splitlines() if value else [key + ' details unavailable'])
+          if utility['result'] == 'success':
+              info = utility['outputs']
+              lines.append(info['status'] + ' utility image ' + info['tag'])
+              lines.append('GHCR image pin ' + info['reference'])
+          else:
+              lines.append('GHCR publication — ' + utility['result'])
           result = publish['outputs']
           if result.get('published') == 'success':
               lines.append('Published jsr:@milecrest/komodo-toolkit@' + result['version'])
               lines.append('Code SHA-256 ' + result['digest'])
           elif publish['result'] == 'success':
-              lines.append('Publication skipped — unchanged or superseded package')
+              lines.append('JSR publication skipped — unchanged or superseded package')
           else:
-              lines.append('Publication — ' + publish['result'])
+              lines.append('JSR publication — ' + publish['result'])
           text = '\n'.join('    ' + line for line in lines)
           print(text)
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
