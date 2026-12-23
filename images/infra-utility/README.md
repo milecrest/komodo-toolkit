@@ -40,3 +40,10 @@ summary. The per-architecture staging tags and JSR code hash are separate.
 The job uses the repository's GitHub token. If the package already exists,
 grant the Toolkit repository write access under its Actions access settings.
 Check package visibility or registry pull credentials before deploying.
+
+If GHCR denies the initial manifest HEAD with HTTP 403, the publisher pushes
+the verified amd64 image under a unique `bootstrap-<run>-<attempt>-amd64`
+tag and retries the lookup. This tag remains in GHCR. Only a confirmed missing
+index permits publication. An existing index is validated and reused.
+If the push or retry is denied, check **Package settings → Manage Actions access**
+for `milecrest/komodo-toolkit` with Write access and check package creation policy.

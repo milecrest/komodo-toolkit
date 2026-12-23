@@ -9,17 +9,31 @@ inspect_index() {
   docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}'
 }
 
+lookup() {
+  local errors="$RUNNER_TEMP/utility-lookup.err"
+  if inspect_index > /dev/null 2>"$errors"; then
+    echo true
+  elif grep -Fq "HEAD request to https://ghcr.io/v2/milecrest/infra-utility/manifests/inputs-$inputs: 403 Forbidden" "$errors"; then
+    echo unknown
+  elif grep -Fq "$tag: not found" "$errors" || grep -Eiq 'manifest unknown|manifest_unknown|404 Not Found' "$errors"; then
+    echo false
+  else
+    cat "$errors" >&2
+    return 1
+  fi
+}
+
+access_hint() {
+  echo "Check GHCR package infra-utility → Package settings → Manage Actions access. Grant milecrest/komodo-toolkit Write if the package exists. Otherwise check package creation policy and the job's Packages permission." >&2
+}
+
 case "${1:-}" in
   lookup)
-    errors="$RUNNER_TEMP/utility-lookup.err"
-    if inspect_index > /dev/null 2>"$errors"; then
-      echo exists=true >> "$GITHUB_OUTPUT"
-    elif grep -Fq "$tag: not found" "$errors" || grep -Eiq 'manifest unknown|manifest_unknown|404 Not Found' "$errors"; then
-      echo exists=false >> "$GITHUB_OUTPUT"
-    else
-      cat "$errors" >&2
-      exit 1
+    state=$(lookup)
+    if [[ "$state" == unknown ]]; then
+      echo "GHCR denied the initial manifest HEAD. Will stage one verified image and retry before publishing the index."
     fi
+    echo "exists=$state" >> "$GITHUB_OUTPUT"
     exit 0 ;;
   release) ;;
   *) exit 2 ;;
@@ -27,22 +41,39 @@ esac
 
 status=Reused
 expected='[]'
-if [[ ${EXISTS:?missing registry lookup} == false ]]; then
+if [[ ${EXISTS:?missing registry lookup} == false || "$EXISTS" == unknown ]]; then
   refs=()
   for arch in amd64 arm64; do
     docker image load -i "$RUNNER_TEMP/verified-utility/$arch.tar"
     actual=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "toolkit-utility:ci-$arch")
     [[ "$actual" == "linux/$arch" ]] || { echo "Unexpected platform $actual for $arch" >&2; exit 1; }
     native="$tag-$arch"
+    if [[ "$EXISTS" == unknown ]]; then
+      # Never write to a release tag on the strength of a 403.
+      native="$image:bootstrap-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}-$arch"
+    fi
     docker image tag "toolkit-utility:ci-$arch" "$native"
-    docker image push --platform "linux/$arch" "$native" 2>&1 | tee "$RUNNER_TEMP/push-$arch.log"
+    if ! docker image push --platform "linux/$arch" "$native" 2>&1 | tee "$RUNNER_TEMP/push-$arch.log"; then
+      access_hint
+      exit 1
+    fi
+    if [[ "$EXISTS" == unknown ]]; then
+      EXISTS=$(lookup)
+      case "$EXISTS" in
+        true) break ;;  # Validate and reuse the existing index below.
+        false) ;;       # The tag is now confirmed missing.
+        *) access_hint; exit 1 ;;
+      esac
+    fi
     digest=$(sed -nE 's/.*digest: (sha256:[0-9a-f]{64}).*/\1/p' "$RUNNER_TEMP/push-$arch.log")
     [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "No verified $arch digest" >&2; exit 1; }
     refs+=("$image@$digest")
     expected=$(jq -c --arg d "$digest" '. + [$d]' <<<"$expected")
   done
-  docker buildx imagetools create --tag "$tag" "${refs[@]}"
-  status=Published
+  if [[ "$EXISTS" == false ]]; then
+    docker buildx imagetools create --tag "$tag" "${refs[@]}"
+    status=Published
+  fi
 elif [[ "$EXISTS" != true ]]; then
   exit 2
 fi

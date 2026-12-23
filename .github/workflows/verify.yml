@@ -208,7 +208,7 @@ jobs:
         id: lookup
         run: bash scripts/publish-utility.sh lookup
       - name: Download both tested images from this run
-        if: steps.lookup.outputs.exists == 'false'
+        if: steps.lookup.outputs.exists == 'false' || steps.lookup.outputs.exists == 'unknown'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: verified-utility-*
