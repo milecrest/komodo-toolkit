@@ -60,7 +60,7 @@ test('native WebSocket rejects untrusted TLS, wrong DNS identity and HTTP redire
       import assert from 'node:assert/strict';
       await assert.rejects(connectTrueNas({endpoint:${JSON.stringify(endpoint)},username:'fixture',uid:101,roots:['pool/apps'],
         timeoutMs:3000,approvedRoles:['DATASET_READ','FILESYSTEM_ATTRS_READ'],allowCreate:false,allowSetPerm:false,
-        completeVisibilityVerified:false},'fixture'),/TrueNAS profile/);
+        completeVisibilityVerified:false},'fixture'),/TrueNAS WebSocket handshake:/);
     `;
     await promisify(execFile)(
       process.execPath,

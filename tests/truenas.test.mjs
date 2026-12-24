@@ -129,7 +129,8 @@ function fixture(t, options = {}) {
     constructor(url) {
       this.url = options.redirect ?? url;
       this.readyState = 1;
-      queueMicrotask(() => this.onopen?.());
+      if (options.transport) queueMicrotask(() => this.onerror?.(options.transport));
+      else queueMicrotask(() => this.onopen?.());
     }
     close() {
       closes++;
@@ -1264,11 +1265,51 @@ test('registration fails closed on an unproven child owner or a changed host mou
   assert.equal((await run()).outcome, 'failed');
 });
 
+for (const [reason, options, expected] of [
+  ['TLS trust', { transport: { error: { code: 'SELF_SIGNED_CERT_IN_CHAIN', message: fake } } }, /TLS certificate trust/],
+  ['opaque transport', { transport: { message: fake } }, /WebSocket handshake: WebSocket transport error/],
+  ['login timeout', { hang: 'auth.login_ex' }, /auth.login_ex: deadline exceeded/],
+  ['send error', { throw: 'auth.login_ex' }, /auth.login_ex: WebSocket send failed/],
+  ['invalid response', { bad: fake }, /invalid or unexpected RPC response/],
+  ['expired key', { hook: () => ({ response_type: 'EXPIRED', detail: fake }) }, /credentials expired/],
+  ['rejected key', { hook: () => ({ response_type: 'AUTH_ERR', detail: fake }) }, /credentials rejected/],
+  ['unknown response', { hook: () => ({ response_type: fake }) }, /login did not succeed/],
+  ['username', { hook: (_, r) => { r.user_info.pw_name = fake; } }, /username mismatch/],
+  ['UID', { hook: (_, r) => { r.user_info.pw_uid = 102; } }, /UID mismatch/],
+  ['extra role', { loginRoles: [...roles, 'UNKNOWN_ROLE'] }, /unapproved roles/],
+  ['missing role', { loginRoles: withoutSetPerm }, /lacks approved roles/],
+  ['version denied', { deny: 'system.version' }, /system.version: permission denied/],
+  ['release', { release: fake }, /version check failed: appliance release/],
+]) test('connection identifies ' + reason + ' without disclosing inputs', async (t) => {
+  const f = fixture(t, options);
+  await assert.rejects(f.open({ timeoutMs: options.hang ? 80 : 3000 }), error => {
+    assert.match(error.message, expected);
+    assert.doesNotMatch(error.message, /synthetic-canary-value|test\.invalid|fixture|UNKNOWN_ROLE/);
+    assert.ok(!JSON.stringify(error).includes(fake));
+    return true;
+  });
+  assert.equal(f.closed(), 1);
+  assert.deepEqual(f.mutations(), []);
+});
+
+test('managed verification preserves a secondary connection failure', async (t) => {
+  let logins = 0;
+  const { verify, f } = managedFlow(t, { present: true, hook(method) {
+    if (method === 'auth.login_ex' && ++logins === 2) return { response_type: 'AUTH_ERR', detail: fake };
+  } });
+  const result = await verify();
+  assert.equal(result.outcome, 'failed');
+  assert.match(result.differences.join(' '), /credentials rejected/);
+  assert.ok(!JSON.stringify(result).includes(fake));
+  assert.deepEqual(f.mutations(), []);
+});
+
 test('managed authentication failure returns a sanitized failure without submitting changes', async (t) => {
   const { run, f } = managedFlow(t, { deny: 'auth.login_ex' });
   const result = await run();
   assert.equal(result.outcome, 'failed');
   assert.equal(result.creation, 'not-submitted');
+  assert.match(result.differences.join(' '), /auth.login_ex: permission denied/);
   assert.ok(!JSON.stringify(result).includes(fake));
   assert.deepEqual(f.mutations(), []);
 });
@@ -1352,7 +1393,9 @@ test('managed paths reject unapproved requests and missing exclusion without wri
   await assert.rejects(h.run({ kind: 'file', createDirectory: true }));
   await assert.rejects(h.run({ permissions: { ...h.permissions, mode: '0777' } }));
   assert.equal((await h.run({}, { confirmation: 'stale' })).status, 'blocked');
-  assert.equal((await h.run({}, {}, { allowSetPerm: false })).status, 'blocked');
+  const denied = await h.run({}, {}, { allowSetPerm: false });
+  assert.equal(denied.status, 'blocked');
+  assert.match(denied.differences.join(' '), /permission changes disabled/);
   assert.equal((await h.run({}, { beforeMutation: async () => ({ exclusive: false, pending: true }) })).status, 'blocked');
   assert.deepEqual(h.writes(), []);
 });

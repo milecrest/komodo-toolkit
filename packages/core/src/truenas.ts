@@ -125,6 +125,20 @@ function snapshot<T>(value: T): T {
     throw new Error('Invalid TrueNAS input');
   }
 }
+// Only Toolkit-authored reasons may cross the connection boundary. Never
+// forward native messages, close reasons, RPC bodies or profile values.
+class TrueNasFailure extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+  }
+}
+function check(ok: unknown, reason: string): asserts ok {
+  if (!ok) throw new TrueNasFailure(reason);
+}
+function safeReason(error: unknown, fallback: string): string {
+  return error instanceof TrueNasFailure ? error.reason : fallback;
+}
+
 // Appliance releases and middleware API revisions have independent version numbers.
 const releases = new Map([
   ['/api/v25.04.2', 'TrueNAS-25.04.2.6'],
@@ -142,32 +156,43 @@ function validateProfile(p: TrueNasProfile, managed: boolean) {
     'allowCreate',
     'allowSetPerm',
   ]);
-  requireValid(
+  check(
     typeof p.endpoint === 'string' && /^wss:\/\/[a-z0-9.-]+(?::[0-9]+)?\/api\/v[0-9.]+$/.test(p.endpoint),
+    'TrueNAS profile: invalid WSS endpoint',
   );
-  const url = new URL(p.endpoint);
+  let url: URL;
+  try {
+    url = new URL(p.endpoint);
+  } catch {
+    throw new TrueNasFailure('TrueNAS profile: invalid WSS endpoint');
+  }
   const expectedRelease = releases.get(url.pathname);
-  requireValid(
-    url.href === p.endpoint &&
-      expectedRelease !== undefined &&
-      typeof p.username === 'string' &&
-      /^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$/.test(p.username) &&
-      id(p.uid) &&
-      p.uid > 0,
+  check(url.href === p.endpoint, 'TrueNAS profile: noncanonical endpoint');
+  check(expectedRelease !== undefined, 'TrueNAS profile: unsupported API revision');
+  check(
+    typeof p.username === 'string' && /^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$/.test(p.username),
+    'TrueNAS profile: invalid username',
   );
-  requireValid(Number.isInteger(p.timeoutMs) && p.timeoutMs >= 1 && p.timeoutMs <= 300000);
-  requireValid(Array.isArray(p.roots) && p.roots.length > 0 && p.roots.length <= 32);
-  for (const root of p.roots) validName(root);
-  requireValid(p.roots.every((r) => !p.roots.some((other) => r.startsWith(other + '/'))));
-  requireValid(
+  check(id(p.uid) && p.uid > 0, 'TrueNAS profile: invalid UID');
+  check(Number.isInteger(p.timeoutMs) && p.timeoutMs >= 1 && p.timeoutMs <= 300000, 'TrueNAS profile: invalid timeout');
+  check(Array.isArray(p.roots) && p.roots.length > 0 && p.roots.length <= 32, 'TrueNAS profile: invalid roots');
+  try {
+    for (const root of p.roots) validName(root);
+  } catch {
+    throw new TrueNasFailure('TrueNAS profile: invalid root dataset name');
+  }
+  check(p.roots.every((r) => !p.roots.some((other) => r.startsWith(other + '/'))), 'TrueNAS profile: overlapping roots');
+  check(
     Array.isArray(p.approvedRoles) &&
       p.approvedRoles.length > 0 &&
       p.approvedRoles.every((r) => typeof r === 'string' && /^[A-Z0-9_]+$/.test(r) && r !== 'FULL_ADMIN'),
+    'TrueNAS profile: invalid or prohibited approved roles',
   );
-  requireValid(
+  check(
     [p.completeVisibilityVerified, p.allowCreate, p.allowSetPerm].every((x) => typeof x === 'boolean') &&
       (!p.allowSetPerm || p.allowCreate) &&
       (!p.allowCreate || p.completeVisibilityVerified || managed),
+    'TrueNAS profile: invalid visibility or mutation policy',
   );
   return expectedRelease;
 }
@@ -233,11 +258,41 @@ function filter(key: 'id' | 'name', value: string | number) {
   const match = [key, '=', value];
   return [match];
 }
-class Denied extends Error {}
+class Denied extends TrueNasFailure {
+  constructor(reason = 'TrueNAS operation denied') {
+    super(reason);
+  }
+}
 class MissingPath extends Error {}
 class Conflict extends Error {}
 function compatible(ok: unknown, field: string): asserts ok {
   if (!ok) throw new Conflict(field);
+}
+
+// WebSocket implementations may expose only an opaque Event. Map known codes
+// to fixed labels, never echo an exception, certificate, URL or close payload.
+function transportReason(event: Event): string {
+  const error = (event as { error?: { code?: unknown; cause?: { code?: unknown } } }).error;
+  switch (error?.cause?.code ?? error?.code) {
+    case 'ENOTFOUND':
+    case 'EAI_AGAIN':
+      return 'DNS lookup failed';
+    case 'ECONNREFUSED':
+      return 'connection refused';
+    case 'ETIMEDOUT':
+      return 'connection timed out';
+    case 'ERR_TLS_CERT_ALTNAME_INVALID':
+      return 'TLS certificate hostname mismatch';
+    case 'CERT_HAS_EXPIRED':
+      return 'TLS certificate expired';
+    case 'UNABLE_TO_VERIFY_LEAF_SIGNATURE':
+    case 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY':
+    case 'SELF_SIGNED_CERT_IN_CHAIN':
+    case 'DEPTH_ZERO_SELF_SIGNED_CERT':
+      return 'TLS certificate trust failed';
+    default:
+      return 'WebSocket transport error';
+  }
 }
 
 // One outstanding request and one monotonic deadline for the entire connection.
@@ -250,28 +305,31 @@ class Session {
     | { statPath?: string; resolve: (value: unknown) => void; reject: (reason: Error) => void }
     | undefined;
   private closed = false;
+  private operation: Method | 'WebSocket handshake' = 'WebSocket handshake';
   busy = false;
   readonly opened: Promise<void>;
   constructor(readonly profile: TrueNasProfile) {
     this.end = performance.now() + profile.timeoutMs;
     const ws = (this.socket = new WebSocket(profile.endpoint));
-    this.timer = setTimeout(() => this.close(), profile.timeoutMs);
+    this.timer = setTimeout(() => this.close('deadline exceeded'), profile.timeoutMs);
     this.opened = new Promise<void>((resolve, reject) => {
       ws.onopen = () => {
-        if (ws.url !== profile.endpoint || ws.readyState !== 1 || this.closed) return this.close();
+        if (ws.url !== profile.endpoint) return this.close('endpoint changed');
+        if (ws.readyState !== 1 || this.closed) return this.close('socket not open');
         this.pending = undefined;
         resolve();
       };
-      ws.onerror = ws.onclose = () => this.close();
+      ws.onerror = (event) => this.close(transportReason(event));
+      ws.onclose = () => this.close('WebSocket closed unexpectedly');
       this.pending = { resolve: () => {}, reject };
     });
     ws.onmessage = (event) => {
       try {
         const p = this.pending;
+        if (performance.now() >= this.end) return this.close('deadline exceeded');
         requireValid(
           p &&
             this.serial > 0 &&
-            performance.now() < this.end &&
             typeof event.data === 'string' &&
             event.data.length <= 524288 &&
             new TextEncoder().encode(event.data).length <= 524288,
@@ -287,7 +345,7 @@ class Session {
             typeof e.message === 'string' &&
             ((data.error === 13 && data.errname === 'EACCES') || (data.error === 1 && data.errname === 'EPERM'))
           ) {
-            p.reject(new Denied());
+            p.reject(new Denied('TrueNAS ' + this.operation + ': permission denied'));
           } else if (
             p.statPath &&
             e.code === -32001 &&
@@ -298,21 +356,21 @@ class Session {
           ) {
             p.reject(new MissingPath());
           } else {
-            this.close();
+            this.close('RPC returned an error');
             return;
           }
         } else p.resolve(msg.result);
         this.pending = undefined;
       } catch {
-        this.close();
+        this.close('invalid or unexpected RPC response');
       }
     };
   }
-  close() {
+  close(reason = 'request interrupted') {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.timer);
-    this.pending?.reject(new Error('TrueNAS request interrupted'));
+    this.pending?.reject(new TrueNasFailure('TrueNAS ' + this.operation + ': ' + reason));
     this.pending = undefined;
     const ws = this.socket;
     ws.onmessage = ws.onerror = ws.onclose = ws.onopen = null;
@@ -323,13 +381,10 @@ class Session {
     }
   }
   call(method: Method, params: unknown[], submitted?: () => void): Promise<unknown> {
-    requireValid(
-      !this.closed &&
-        this.socket.readyState === 1 &&
-        performance.now() < this.end &&
-        this.serial < 256 &&
-        !this.pending,
-    );
+    check(!this.closed && this.socket.readyState === 1, 'TrueNAS ' + method + ': socket not open');
+    check(performance.now() < this.end, 'TrueNAS ' + method + ': deadline exceeded');
+    check(this.serial < 256 && !this.pending, 'TrueNAS ' + method + ': request limit or outstanding request');
+    this.operation = method;
     const payload = JSON.stringify({ jsonrpc: '2.0', id: ++this.serial, method, params });
     requireValid(payload.length <= 16384);
     return new Promise((resolve, reject) => {
@@ -339,7 +394,7 @@ class Session {
         submitted?.();
         this.socket.send(payload);
       } catch {
-        this.close();
+        this.close('WebSocket send failed');
       }
     });
   }
@@ -371,6 +426,7 @@ async function openConnection(
   managed: boolean,
 ): Promise<TrueNasConnection> {
   let session: Session | undefined;
+  let failure = 'TrueNAS profile: invalid connection configuration';
   try {
     const p = snapshot(profile);
     const runtime = globalThis as {
@@ -378,11 +434,13 @@ async function openConnection(
       Deno?: unknown;
     };
     if (!runtime.Deno && runtime.process?.versions?.node)
-      requireValid(runtime.process.env?.NODE_TLS_REJECT_UNAUTHORIZED !== '0');
+      check(runtime.process.env?.NODE_TLS_REJECT_UNAUTHORIZED !== '0', 'TrueNAS profile: TLS verification disabled');
     const expectedRelease = validateProfile(p, managed);
-    requireValid(typeof apiKey === 'string' && /^[!-~]{1,4096}$/.test(apiKey));
+    check(typeof apiKey === 'string' && /^[!-~]{1,4096}$/.test(apiKey), 'TrueNAS authentication: invalid API key format');
+    failure = 'TrueNAS WebSocket initialization failed';
     session = new Session(p);
     await session.opened;
+    failure = 'TrueNAS authentication: invalid login response';
     const auth = row(
       await session.call('auth.login_ex', [
         {
@@ -393,25 +451,36 @@ async function openConnection(
         },
       ]),
     );
-    requireValid(auth.response_type === 'SUCCESS');
+    const login = 'TrueNAS authentication: ';
+    if (auth.response_type !== 'SUCCESS') {
+      switch (auth.response_type) {
+        case 'EXPIRED': throw new TrueNasFailure(login + 'credentials expired');
+        case 'AUTH_ERR': throw new TrueNasFailure(login + 'credentials rejected');
+        case 'OTP_REQUIRED': throw new TrueNasFailure(login + 'additional authentication required');
+        default: throw new TrueNasFailure(login + 'login did not succeed');
+      }
+    }
+    failure = login + 'missing or invalid user information';
     const user = row(auth.user_info);
+    check(user.pw_name === p.username, login + 'username mismatch');
+    check(user.pw_uid === p.uid, login + 'UID mismatch');
+    failure = login + 'missing, invalid or prohibited role list';
     const roles = parseLoginRoles(row(user.privilege).roles);
-    requireValid(
-      user.pw_name === p.username &&
-        user.pw_uid === p.uid &&
-        roles.length === p.approvedRoles.length &&
-        roles.every((r) => p.approvedRoles.includes(r)) &&
-        p.approvedRoles.every((r) => roles.includes(r)) &&
-        roles.includes('DATASET_READ') &&
-        roles.includes('FILESYSTEM_ATTRS_READ') &&
-        (!p.allowCreate || roles.includes('DATASET_WRITE')) &&
-        (!p.allowSetPerm || roles.includes('FILESYSTEM_ATTRS_WRITE')),
-    );
-    requireValid((await session.call('system.version', [])) === expectedRelease);
+    check(roles.every((r) => p.approvedRoles.includes(r)), login + 'account has unapproved roles');
+    check(p.approvedRoles.every((r) => roles.includes(r)), login + 'account lacks approved roles');
+    check(roles.length === p.approvedRoles.length, login + 'approved role count mismatch');
+    check(roles.includes('DATASET_READ'), login + 'DATASET_READ required');
+    check(roles.includes('FILESYSTEM_ATTRS_READ'), login + 'FILESYSTEM_ATTRS_READ required');
+    check(!p.allowCreate || roles.includes('DATASET_WRITE'), login + 'DATASET_WRITE required');
+    check(!p.allowSetPerm || roles.includes('FILESYSTEM_ATTRS_WRITE'), login + 'FILESYSTEM_ATTRS_WRITE required');
+    failure = 'TrueNAS version check failed';
+    const release = await session.call('system.version', []);
+    check(typeof release === 'string', failure + ': invalid release response');
+    check(release === expectedRelease, failure + ': appliance release does not match the configured API revision');
     return connected(session);
-  } catch {
+  } catch (error) {
     session?.close();
-    throw new Error('TrueNAS profile, authentication or version check failed');
+    throw new TrueNasFailure(safeReason(error, failure));
   }
 }
 // Keep the handle's closure separate from the authentication frame.
@@ -439,8 +508,8 @@ export async function inspectTrueNasDataset(
   const s = acquire(handle, name);
   try {
     return await s.query(name);
-  } catch {
-    throw new Error('TrueNAS dataset inspection unverified');
+  } catch (error) {
+    throw new Error(safeReason(error, 'TrueNAS dataset inspection unverified'));
   } finally {
     s.busy = false;
   }
@@ -629,12 +698,12 @@ async function waitForJob(
     }
     if (j.state === 'FAILED' || j.state === 'ABORTED') {
       r.permissions = 'failed';
-      throw new Denied();
+      throw new Denied(j.state === 'FAILED' ? 'TrueNAS permission job failed' : 'TrueNAS permission job aborted');
     }
     requireValid(j.state === 'WAITING' || j.state === 'RUNNING');
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  throw new Error('Job unverified');
+  throw new TrueNasFailure('TrueNAS permission job polling limit reached');
 }
 function checkPermissions(r: TrueNasResult, q: TrueNasRequest, existing: boolean) {
   if (!q.root) return;
@@ -833,6 +902,7 @@ async function operate(
     r.status = 'created-and-verified';
     r.stage = 'complete';
   } catch (error) {
+    if (error instanceof TrueNasFailure) r.differences.push(error.reason);
     if (managed && error instanceof AccessBlocker) {
       r.differences.push(error.message);
     } else if (error instanceof Denied) {
@@ -1049,6 +1119,7 @@ async function verifyPeripheryAcl(
           blocked('unexpected mount boundary at ' + dir);
         }
       } catch (error) {
+        if (error instanceof TrueNasFailure) blocked(error.reason);
         if (error instanceof AccessBlocker) throw error;
         blocked(
           (error instanceof Conflict ? error.message : 'TrueNAS dataset, mount or ACL evidence unavailable') +
@@ -1216,6 +1287,7 @@ printf 'verified\n'`;
       };
     }, left());
   } catch (error) {
+    if (!probing && error instanceof TrueNasFailure) blocked(error.reason);
     if (error instanceof AccessBlocker) throw error;
     if (
       !connection &&
@@ -1431,7 +1503,7 @@ export async function provisionTrueNasDataset(
   let handle: TrueNasConnection;
   try {
     handle = await openConnection(connectionProfile, apiKey, true);
-  } catch {
+  } catch (error) {
     const path = '/mnt/' + q.name;
     return {
       name: q.name,
@@ -1443,7 +1515,7 @@ export async function provisionTrueNasDataset(
       peripheryAccess: 'unverified',
       workloadAccess: 'unverified',
       requiredMount: { source: path, destination: path, writable: true },
-      differences: ['TrueNAS connection, authentication, role or release verification failed'],
+      differences: [safeReason(error, 'TrueNAS connection failed')],
     };
   }
   try {
@@ -1467,6 +1539,7 @@ export async function provisionTrueNasDataset(
           }
           await checkAccess(runner, { ...expected, name, writeProbe: false }, observed, read, identities);
         } catch (error) {
+          if (error instanceof TrueNasFailure) blocked(error.reason);
           if (error instanceof AccessBlocker) throw error;
           blocked('Periphery mount, identity or access check failed for ' + name);
         } finally {
@@ -1555,6 +1628,7 @@ export interface ManagedTrueNasPathResult {
   creation: Mutation;
   permissions: Mutation;
   jobId?: number;
+  differences?: string[];
 }
 
 /** Reconcile the registered mount before handling one child. Never open file contents. */
@@ -1590,7 +1664,10 @@ export async function ensureManagedTrueNasPath(
   let handle: TrueNasConnection | undefined;
   try {
     const verified = await verifyManagedTrueNasDataset(p, apiKey, q, { runner, expected, observed, confirmation });
-    requireValid(verified.outcome === 'reused-accessible' && verified.confirmation === confirmation);
+    if (verified.outcome !== 'reused-accessible' || verified.confirmation !== confirmation) {
+      if (verified.differences.length) result.differences = verified.differences;
+      return result;
+    }
     // Use only the freshly recomputed host evidence. Bind every subsequent
     // observation to the same dataset creation, mount, root inode and permissions.
     const evidence = parseStrictJson(verified.confirmation);
@@ -1624,11 +1701,15 @@ export async function ensureManagedTrueNasPath(
       current.uid === uid && current.gid === gid && current.mode === wanted;
     let item = await inspect();
     if (!item || !matches(item.permissions)) {
-      requireValid(p.allowSetPerm !== false && p.approvedRoles.includes('FILESYSTEM_ATTRS_WRITE'));
-      if (!item) requireValid(p.allowCreate !== false && p.approvedRoles.includes('FILESYSTEM_DATA_WRITE'));
+      check(p.allowSetPerm !== false, 'TrueNAS profile: permission changes disabled');
+      check(p.approvedRoles.includes('FILESYSTEM_ATTRS_WRITE'), 'TrueNAS permissions: FILESYSTEM_ATTRS_WRITE required');
+      if (!item) {
+        check(p.allowCreate !== false, 'TrueNAS profile: directory creation disabled');
+        check(p.approvedRoles.includes('FILESYSTEM_DATA_WRITE'), 'TrueNAS mkdir: FILESYSTEM_DATA_WRITE required');
+      }
       const receipt = await beforeMutation(path);
-      requireValid(receipt?.exclusive === true && receipt.pending === true);
-      requireValid(JSON.stringify(await inspect()) === JSON.stringify(item));
+      check(receipt?.exclusive === true && receipt.pending === true, 'Exclusive access and pending evidence required');
+      check(JSON.stringify(await inspect()) === JSON.stringify(item), 'TrueNAS path changed before mutation');
       if (!item) {
         result.stage = 'create';
         const created = row(await s.call('filesystem.mkdir', [
@@ -1653,7 +1734,10 @@ export async function ensureManagedTrueNasPath(
     }
     result.stage = 'complete';
     result.status = 'verified';
-  } catch {
+  } catch (error) {
+    if (error instanceof TrueNasFailure) result.differences = [error.reason];
+    else if (error instanceof Conflict && error.message) result.differences = [error.message];
+    else if (error instanceof MissingPath) result.differences = ['TrueNAS child path missing'];
     if (result.creation !== 'not-submitted' || result.permissions !== 'not-submitted') result.status = 'unverified';
   } finally {
     handle?.close();
