@@ -142,3 +142,21 @@ Only the access check can inspect the configured parent itself this way. The exi
 - Within approved storage, Core queries ZFS properties and filesystem.stat, statfs and getacl. Every observed ZFS directory must match the API by source, mount destination, device, inode, owner, group and mode with a trivial POSIX ACL. Mount IDs are checked within each namespace. A hidden child, out-of-scope ZFS ancestor, unsupported mount, ACL discrepancy or changed path stops verification.
 - For container-local ancestors such as / and /mnt, the Debian Periphery runner uses its existing /usr/bin/perl on Linux amd64 or arm64 to read the access and default POSIX ACL attributes with lgetxattr. Both reads must explicitly report absent attributes. An ACL blocks access. Missing Perl, unsupported filesystems, denied reads and other inconclusive results block verification. Do not bypass a local_acl_unavailable result. Check the reported directory and the actual runtime.
 - The host API and a utility container with Docker host binds cannot establish ACLs for Periphery's private root filesystem. The toolkit starts no helper for these paths. It requires no image change, host device, extra mount or credential forwarding. The read-only path creates no probe files. An explicitly requested write probe cleans up its own identity-checked file on success, errors and catchable termination. After forced termination or an identity change, inspect possible residue manually.
+
+## Permissions for one application directory or regular file
+
+Use `ensureManagedTrueNasPath` from the optional `/truenas` export after registration. Pass the trusted connection profile, API key and dataset request used for verification. The application supplies one approved direct child name, its kind, numeric owner and group, and four-digit octal mode. Keep these choices in trusted application policy. Never forward arbitrary paths or permission requests from prompts.
+
+```ts
+const result = await ensureManagedTrueNasPath(profile, apiKey, request, {
+  child: "data", kind: "directory", createDirectory: true,
+  permissions: { uid: serviceUid, gid: serviceGid, mode: "0750" },
+}, { runner, expected, observed, confirmation, beforeMutation });
+if (result.status !== "verified") throw new Error("Application path is not ready");
+```
+
+- Supply the protected registration confirmation. Every call repeats the dataset and Periphery checks. The helper rejects links, nested mounts, extended ACLs, unexpected owners and group or world writable target modes. Compatible objects need no mutation.
+- For an existing regular file use `kind: "file"` and `createDirectory: false`. The helper changes metadata only. The caller owns file creation, content, preservation and publication. Only a root-owned object or one already owned by the requested UID is eligible.
+- Permission changes require `FILESYSTEM_ATTRS_WRITE`. Creating a missing directory additionally requires `FILESYSTEM_DATA_WRITE`. The authenticated roles must match the approved profile. Explicit `allowSetPerm: false` blocks changes and `allowCreate: false` blocks directory creation. No roles are granted automatically.
+- Hold exclusive access across checks, mutations and job reconciliation. Before any write, `beforeMutation(path)` must durably record the exact intent and return `{ exclusive: true, pending: true }`. TrueNAS uses separate path-based calls. Prevent competing writers and mount changes during this window.
+- The helper creates a missing directory with mode 0700 and uses only nonrecursive permission jobs. It never changes the dataset root. Persist the result including stage, creation, permissions and any job ID. On `blocked`, inspect the policy or evidence. On `unverified`, reconcile the job and on-disk object before retrying. Never delete an existing file or regenerate its contents as recovery.

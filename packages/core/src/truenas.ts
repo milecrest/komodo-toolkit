@@ -226,6 +226,7 @@ type Method =
   | 'filesystem.statfs'
   | 'filesystem.getacl'
   | 'filesystem.listdir'
+  | 'filesystem.mkdir'
   | 'filesystem.setperm'
   | 'core.get_jobs';
 function filter(key: 'id' | 'name', value: string | number) {
@@ -514,8 +515,14 @@ function positiveInteger(value: unknown): value is number {
 }
 async function rootEvidence(s: Session, d: TrueNasDataset, path = d.mountpoint) {
   const stat = row(await s.call('filesystem.stat', [path]));
+  return pathEvidence(s, d, path, stat, 'DIRECTORY');
+}
+
+async function pathEvidence(s: Session, d: TrueNasDataset, path: string, stat: Row, kind: 'DIRECTORY' | 'FILE') {
+  const typeBits = kind === 'DIRECTORY' ? 0o40000 : 0o100000;
   compatible(
-    stat.type === 'DIRECTORY' &&
+    stat.type === kind &&
+      (kind !== 'FILE' || stat.nlink === 1) &&
       stat.realpath === path &&
       stat.is_mountpoint === (path === d.mountpoint) &&
       stat.is_ctldir === false,
@@ -527,8 +534,8 @@ async function rootEvidence(s: Session, d: TrueNasDataset, path = d.mountpoint) 
       id(stat.gid) &&
       typeof stat.mode === 'number' &&
       Number.isInteger(stat.mode) &&
-      stat.mode >= 0o40000 &&
-      stat.mode <= 0o40777,
+      stat.mode >= typeBits &&
+      stat.mode <= typeBits + 0o777,
   );
   const mount = row(await s.call('filesystem.statfs', [path]));
   compatible(
@@ -597,7 +604,12 @@ async function empty(s: Session, path: string, child?: string) {
   requireValid(Array.isArray(found));
   compatible(found.length === 0, child ? 'mount path exists' : 'root is not empty');
 }
-async function waitForJob(s: Session, job: number, path: string, r: TrueNasResult) {
+async function waitForJob(
+  s: Session,
+  job: number,
+  path: string,
+  r: Pick<TrueNasResult, 'jobId' | 'stage' | 'permissions'>,
+) {
   r.jobId = job;
   r.stage = 'job';
   for (let i = 0; i < 120; i++) {
@@ -1518,6 +1530,133 @@ export async function verifyManagedTrueNasDataset(
       peripheryAccess: 'unverified',
       differences: ['Previous registration does not match the current host dataset or server'],
     };
+  }
+  return result;
+}
+
+/** One explicitly approved direct child. Regular files must already exist. */
+export interface ManagedTrueNasPath {
+  child: string;
+  kind: 'directory' | 'file';
+  permissions: TrueNasPermissions;
+  createDirectory: boolean;
+}
+
+export interface ManagedTrueNasPathOperation extends Pick<ManagedTrueNasOperation, 'runner' | 'expected' | 'observed'> {
+  confirmation: string;
+  /** Persist pending evidence and exclude other writers through job reconciliation. */
+  beforeMutation: (path: string) => Promise<{ exclusive: boolean; pending: boolean }>;
+}
+
+export interface ManagedTrueNasPathResult {
+  path: string;
+  status: 'verified' | 'blocked' | 'unverified';
+  stage: 'inspect' | 'create' | 'permissions' | 'job' | 'verify' | 'complete';
+  creation: Mutation;
+  permissions: Mutation;
+  jobId?: number;
+}
+
+/** Reconcile the registered mount before handling one child. Never open file contents. */
+export async function ensureManagedTrueNasPath(
+  profile: ManagedProfile,
+  apiKey: string,
+  request: TrueNasRequest,
+  target: ManagedTrueNasPath,
+  operation: ManagedTrueNasPathOperation,
+): Promise<ManagedTrueNasPathResult> {
+  const p = snapshot(profile);
+  const q = snapshot(request);
+  const t = snapshot(target);
+  const { runner, beforeMutation, confirmation } = operation;
+  const { expected, observed } = snapshot({ expected: operation.expected, observed: operation.observed });
+  validateRequest(q);
+  row(t, ['child', 'kind', 'permissions', 'createDirectory']);
+  row(t.permissions, ['uid', 'gid', 'mode']);
+  const { uid, gid, mode: wanted } = t.permissions;
+  const directory = t.kind === 'directory';
+  requireValid(
+    typeof t.child === 'string' && /^[a-zA-Z0-9_.-]{1,255}$/.test(t.child) &&
+    !['.', '..', '.zfs'].includes(t.child) &&
+    (directory || t.kind === 'file') && typeof t.createDirectory === 'boolean' &&
+    (directory || !t.createDirectory) && id(uid) && id(gid) && mode(wanted) &&
+    (parseInt(wanted, 8) & 0o022) === 0 &&
+    typeof confirmation === 'string' && confirmation.length > 0 && typeof beforeMutation === 'function',
+  );
+  const path = '/mnt/' + q.name + '/' + t.child;
+  const result: ManagedTrueNasPathResult = {
+    path, status: 'blocked', stage: 'inspect', creation: 'not-submitted', permissions: 'not-submitted',
+  };
+  let handle: TrueNasConnection | undefined;
+  try {
+    const verified = await verifyManagedTrueNasDataset(p, apiKey, q, { runner, expected, observed, confirmation });
+    requireValid(verified.outcome === 'reused-accessible' && verified.confirmation === confirmation);
+    // Use only the freshly recomputed host evidence. Bind every subsequent
+    // observation to the same dataset creation, mount, root inode and permissions.
+    const evidence = parseStrictJson(verified.confirmation);
+    requireValid(Array.isArray(evidence) && evidence[0] === 'managed-v1' && evidence[5] === q.name);
+    const identity = evidence.at(-1);
+    handle = await openConnection({
+      ...p, completeVisibilityVerified: false, allowCreate: false, allowSetPerm: false,
+    }, apiKey, true);
+    // No dataset creation or root initialization grant. Child operations
+    // have their own role and policy checks before the pending receipt.
+    const s = acquire(handle, q.name);
+    const inspect = async () => {
+      const d = await s.query(q.name);
+      requireValid(d);
+      const root = await rootEvidence(s, d);
+      requireValid(JSON.stringify([d, root.identity, root.permissions]) === identity);
+      let stat: Row;
+      try {
+        stat = row(await s.call('filesystem.stat', [path]));
+      } catch (error) {
+        if (!(error instanceof MissingPath) || !t.createDirectory) throw error;
+        await empty(s, d.mountpoint, t.child);
+        return null;
+      }
+      const item = await pathEvidence(s, d, path, stat, directory ? 'DIRECTORY' : 'FILE');
+      requireValid(item.dev === root.dev && item.mountId === root.mountId && item.inode !== root.inode);
+      requireValid(item.permissions.uid === 0 || item.permissions.uid === uid);
+      return item;
+    };
+    const matches = (current: TrueNasPermissions) =>
+      current.uid === uid && current.gid === gid && current.mode === wanted;
+    let item = await inspect();
+    if (!item || !matches(item.permissions)) {
+      requireValid(p.allowSetPerm !== false && p.approvedRoles.includes('FILESYSTEM_ATTRS_WRITE'));
+      if (!item) requireValid(p.allowCreate !== false && p.approvedRoles.includes('FILESYSTEM_DATA_WRITE'));
+      const receipt = await beforeMutation(path);
+      requireValid(receipt?.exclusive === true && receipt.pending === true);
+      requireValid(JSON.stringify(await inspect()) === JSON.stringify(item));
+      if (!item) {
+        result.stage = 'create';
+        const created = row(await s.call('filesystem.mkdir', [
+          { path, options: { mode: '0700', raise_chmod_error: true } },
+        ], () => { result.creation = 'unknown'; }));
+        requireValid(created.path === path && created.realpath === path && created.type === 'DIRECTORY');
+        item = await inspect();
+        requireValid(item && item.permissions.uid === 0 && item.permissions.mode === '0700');
+        result.creation = 'confirmed';
+      }
+      if (!matches(item.permissions)) {
+        result.stage = 'permissions';
+        const job = await s.call('filesystem.setperm', [{
+          path, uid, gid, mode: wanted, options: { recursive: false, traverse: false, stripacl: false },
+        }], () => { result.permissions = 'unknown'; });
+        requireValid(id(job) && job > 0);
+        await waitForJob(s, job, path, result);
+        result.stage = 'verify';
+        const after = await inspect();
+        requireValid(after && after.identity === item.identity && matches(after.permissions));
+      }
+    }
+    result.stage = 'complete';
+    result.status = 'verified';
+  } catch {
+    if (result.creation !== 'not-submitted' || result.permissions !== 'not-submitted') result.status = 'unverified';
+  } finally {
+    handle?.close();
   }
   return result;
 }

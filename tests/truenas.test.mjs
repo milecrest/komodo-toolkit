@@ -71,7 +71,7 @@ function fixture(t, options = {}) {
       case 'auth.login_ex':
         return {
           response_type: 'SUCCESS',
-          user_info: { pw_name: profile.username, pw_uid: profile.uid, privilege: { roles } },
+          user_info: { pw_name: profile.username, pw_uid: profile.uid, privilege: { roles: options.loginRoles ?? roles } },
         };
       case 'system.version':
         return options.release ?? 'TrueNAS-25.04.2.6';
@@ -115,6 +115,8 @@ function fixture(t, options = {}) {
         };
       case 'filesystem.listdir':
         return [];
+      case 'filesystem.mkdir':
+        return { path: first.path, realpath: first.path, type: 'DIRECTORY' };
       case 'filesystem.setperm':
         return 42;
       case 'core.get_jobs':
@@ -138,11 +140,12 @@ function fixture(t, options = {}) {
       if (method === options.hang) return;
       if (method === options.drop) return queueMicrotask(() => this.onclose?.());
       if (method === options.throw) throw Error(fake);
-      if (method === 'filesystem.stat' && params[0] === path && !present && options.missingPath) {
+      if (method === 'filesystem.stat' &&
+          ((params[0] === path && !present && options.missingPath) || options.absent?.(params[0]))) {
         const error = {
           code: -32001,
           message: 'Method call error',
-          data: { error: 2, errname: 'ENOENT', reason: '[ENOENT] Path ' + path + ' not found' },
+          data: { error: 2, errname: 'ENOENT', reason: '[ENOENT] Path ' + params[0] + ' not found' },
           ...options.missingPath,
         };
         queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id, error }) }));
@@ -897,11 +900,11 @@ function managedFlow(t, options = {}) {
   const base = options.parent ?? parent;
   const target = base + '/demo';
   const trusted = {
-    endpoint: newEndpoint,
+    endpoint: options.release === 'TrueNAS-25.04.2.6' ? profile.endpoint : newEndpoint,
     username: profile.username,
     uid: profile.uid,
     roots: [parent, 'pool/scratch/managed'],
-    approvedRoles: roles,
+    approvedRoles: options.loginRoles ?? roles,
     timeoutMs: 3000,
   };
   const { name: ignored, writeProbe: ignoredProbe, ...expected } = catalogAccess;
@@ -942,7 +945,7 @@ function managedFlow(t, options = {}) {
       { ...req, name: target },
       { runner: operation.runner, expected, observed: catalogIdentity, ...changes },
     );
-  return { f, run, verify, checkpoints, mounts, operation };
+  return { f, run, verify, checkpoints, mounts, operation, trusted };
 }
 
 test('managed operation creates only the requested child and rechecks actual access on reuse', async (t) => {
@@ -1268,4 +1271,111 @@ test('managed authentication failure returns a sanitized failure without submitt
   assert.equal(result.creation, 'not-submitted');
   assert.ok(!JSON.stringify(result).includes(fake));
   assert.deepEqual(f.mutations(), []);
+});
+
+async function managedPathFixture(t, options = {}) {
+  const file = options.file ?? false;
+  const child = file ? '.fixture.tmp' : 'data';
+  const target = path + '/' + child;
+  const permissions = { uid: 123, gid: 456, mode: file ? '0600' : '0750' };
+  let current = { uid: 0, gid: 0, mode: file ? '0600' : '0700' };
+  let missing = options.missing ?? false;
+  let pending = 0;
+  const { f, verify, operation, trusted } = managedFlow(t, {
+    present: true,
+    release: options.release ?? 'TrueNAS-25.10.8',
+    loginRoles: options.mkdirRole ? [...roles, 'FILESYSTEM_DATA_WRITE'] : roles,
+    absent: p => p === target && missing,
+    hook(method, r, [p]) {
+      if (method === 'filesystem.mkdir') missing = false;
+      if (method === 'core.get_jobs') {
+        r[0].arguments = [{ path: target }];
+        if (options.failed) r[0].state = 'FAILED';
+        else current = permissions;
+      }
+      if (p !== target) return;
+      if (method === 'filesystem.stat') Object.assign(r, current, {
+        type: file ? 'FILE' : 'DIRECTORY', nlink: 1, inode: 57, is_mountpoint: false,
+        mode: (file ? 0o100000 : 0o40000) + parseInt(current.mode, 8),
+        ...options.stat, ...(pending ? options.changed : {}),
+      });
+      if (method === 'filesystem.statfs') Object.assign(r, { source: name, dest: path });
+      if (method === 'filesystem.getacl') {
+        r.uid = current.uid;
+        r.gid = current.gid;
+        r.acl.forEach((entry, i) => {
+          const bits = Number(current.mode[i + 1]);
+          entry.perms = { READ: !!(bits & 4), WRITE: !!(bits & 2), EXECUTE: !!(bits & 1) };
+        });
+      }
+    },
+  });
+  const { confirmation } = await verify();
+  assert.ok(confirmation);
+  const run = (changes = {}, overrides = {}, policy = {}) =>
+    api.ensureManagedTrueNasPath({ ...trusted, ...policy }, fake, req, {
+      kind: file ? 'file' : 'directory', child, permissions, createDirectory: !file, ...changes,
+    }, {
+      runner: operation.runner, expected: operation.expected, observed: operation.observed, confirmation,
+      beforeMutation: async () => { pending++; return { exclusive: true, pending: true }; },
+      ...overrides,
+    });
+  return { run, target, permissions, pending: () => pending,
+    writes: () => f.calls.filter(([m]) => ['filesystem.mkdir', 'filesystem.setperm', 'pool.dataset.create'].includes(m)) };
+}
+
+for (const [label, options] of [
+  ['existing root-owned directory', { release: 'TrueNAS-25.04.2.6' }],
+  ['missing directory', { missing: true, mkdirRole: true }],
+  ['existing regular file', { file: true }],
+]) test('managed path verifies and reuses ' + label, async t => {
+  const h = await managedPathFixture(t, options);
+  const first = await h.run();
+  assert.equal(first.status, 'verified');
+  assert.equal(first.jobId, 42);
+  assert.equal(first.creation, options.missing ? 'confirmed' : 'not-submitted');
+  const again = await h.run();
+  assert.equal(again.status, 'verified');
+  assert.equal(again.permissions, 'not-submitted');
+  assert.equal(h.pending(), 1);
+  assert.deepEqual(h.writes(), [
+    ...(options.missing ? [['filesystem.mkdir', [{ path: h.target, options: { mode: '0700', raise_chmod_error: true } }]]] : []),
+    ['filesystem.setperm', [{ path: h.target, ...h.permissions, options: { recursive: false, traverse: false, stripacl: false } }]],
+  ]);
+});
+
+test('managed paths reject unapproved requests and missing exclusion without writes', async t => {
+  const h = await managedPathFixture(t);
+  for (const child of ['', '.', '..', '.zfs', '/mnt/example', 'nested/data', '../sibling'])
+    await assert.rejects(h.run({ child }));
+  await assert.rejects(h.run({ recursive: true }));
+  await assert.rejects(h.run({ kind: 'file', createDirectory: true }));
+  await assert.rejects(h.run({ permissions: { ...h.permissions, mode: '0777' } }));
+  assert.equal((await h.run({}, { confirmation: 'stale' })).status, 'blocked');
+  assert.equal((await h.run({}, {}, { allowSetPerm: false })).status, 'blocked');
+  assert.equal((await h.run({}, { beforeMutation: async () => ({ exclusive: false, pending: true }) })).status, 'blocked');
+  assert.deepEqual(h.writes(), []);
+});
+
+for (const [label, options] of [
+  ['missing creation role', { missing: true }],
+  ['missing file', { missing: true, file: true }],
+  ['symlink', { stat: { type: 'SYMLINK' } }],
+  ['hard link', { file: true, stat: { nlink: 2 } }],
+  ['nested mount', { stat: { is_mountpoint: true } }],
+  ['extended ACL', { stat: { acl: true } }],
+  ['replacement during authorization', { changed: { inode: 58 } }],
+]) test('managed path refuses ' + label, async t => {
+  const h = await managedPathFixture(t, options);
+  assert.equal((await h.run()).status, 'blocked');
+  assert.deepEqual(h.writes(), []);
+});
+
+test('a failed path permission job retains its ID and is never replayed', async t => {
+  const h = await managedPathFixture(t, { failed: true });
+  const result = await h.run();
+  assert.equal(result.status, 'unverified');
+  assert.equal(result.permissions, 'failed');
+  assert.equal(result.jobId, 42);
+  assert.equal(h.writes().length, 1);
 });
