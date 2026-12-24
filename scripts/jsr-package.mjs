@@ -34,12 +34,15 @@ function packAclReader(dist) {
       const bin = join(temp,arch);
       execFileSync(resolve('scripts/jsr/node_modules/@ryoppippi/zig-linux-x64/zig'), [
         'build-exe','packages/core/native/acl-reader.zig','-target',arch+'-linux',
-        '-O','ReleaseSmall','-static','-fstrip','--cache-dir',join(temp,'cache'),'-femit-bin='+bin
+        // The reader performs synchronous syscalls and never starts threads or unwinds.
+        '-O','ReleaseSmall','-static','-fstrip','-fsingle-threaded','-fno-unwind-tables',
+        '--cache-dir',join(temp,'cache'),'-femit-bin='+bin
       ], {stdio:'inherit'});
       const bytes = readFileSync(bin);
-      readers.push(bytes.toString('base64'), createHash('sha256').update(bytes).digest('hex'));
+      const payload = bytes.toString('base64');
+      console.log(`ACL reader ${arch}: ${bytes.length} bytes, ${payload.length} base64 characters`);
+      readers.push(payload, createHash('sha256').update(bytes).digest('hex'));
     }
-    if (readers.join('').length > 22000) throw Error('ACL readers exceed terminal transport budget');
     writeFileSync(join(dist,'acl-reader.js'), `import {verifyProtectedPathAcl as verify} from './host-checks.js';
 const readers = ${JSON.stringify(readers)};
 export function verifyProtectedPathAcl(runner, options) {
@@ -87,15 +90,23 @@ function pack(destination, run) {
     import {ensureTrueNasDataset} from './dist/truenas.js';
     if (typeof ensureTrueNasDataset !== 'function' || 'ensureTrueNasDataset' in core) throw Error('Invalid optional TrueNAS export');
     import {verifyProtectedPathAcl} from './dist/acl-reader.js';
-    const run = async (exe: string, args: readonly string[]) => {
-      const result = await new Deno.Command(exe,{args:[...args]}).output();
-      const decoder = new TextDecoder();
-      return {code:result.code,stdout:decoder.decode(result.stdout),stderr:decoder.decode(result.stderr)};
-    };
+    // Exercise the production size guard, including shell quoting and both
+    // layers of base64. Only the Komodo terminal endpoint is replaced locally.
+    const run = core.terminalCommandRunner({
+      async execute_server_terminal({command}, callbacks) {
+        console.log('ACL terminal command bytes: ' + new TextEncoder().encode(command).length);
+        const result = await new Deno.Command('sh', {args:['-c',command]}).output();
+        const stdout = new TextDecoder().decode(result.stdout);
+        for (const line of stdout.trimEnd().split('\\n')) callbacks.onLine(line);
+        callbacks.onFinish(String(result.code));
+      },
+      async write() { return {}; }
+    }, 'local', {maxOutputBytes:32768,maxInputBytes:24576,cleanupMs:1000});
     const policy = {path:'/etc/passwd',kind:'file' as const,owners:[0],filesystems:['ext2/ext3','xfs','btrfs','overlayfs','tmpfs'],timeoutMs:10000};
     await verifyProtectedPathAcl(run,policy);
     await verifyProtectedPathAcl(run,{...policy,path:'/etc',kind:'directory'});
-    const corrupt = (exe: string,args: readonly string[]) => run(exe,args.map(item => /^[a-f0-9]{64}$/.test(item) ? '0'.repeat(64) : item));
+    const corrupt: typeof run = (exe,args,options) =>
+      run(exe,args.map(item => /^[a-f0-9]{64}$/.test(item) ? '0'.repeat(64) : item),options);
     await verifyProtectedPathAcl(corrupt,policy).then(
       () => { throw Error('Accepted corrupt ACL reader'); },
       error => { if (!String(error).includes('acl_reader_integrity')) throw error; }
